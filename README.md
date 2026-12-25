@@ -48,6 +48,8 @@ tg-launcher --dry-run                 # report what would be clicked, click noth
 tg-launcher --doctor                  # environment diagnostics
 tg-launcher --list-apps               # which recipes exist
 tg-launcher --app telegram --list-steps   # show a recipe's steps
+tg-launcher --chat "Baraye Azadi App"     # ...and press that chat's "Open" button
+tg-launcher --list-chats                  # what the chat locator can see right now
 tg-launcher -v --debug                # verbose logs + screenshots of failed matches
 ```
 
@@ -61,6 +63,11 @@ tg-launcher -v --debug                # verbose logs + screenshots of failed mat
 | `--debug` | debug logging **and** PNGs of frames that failed to match |
 | `-v/--verbose`, `-q/--quiet` | log level |
 | `--account N` | which account row to open, counting from the top (default `1`) |
+| `--chat NAME` | after the account picker, open the chat with this title (empty clears it) |
+| `--chat-click open\|row` | click the row's `Open` button (default) or the row itself |
+| `--chat-button LABEL` | label of the button inside the row (default `open`) |
+| `--chat-timeout SECONDS` | how long to wait for the chat to appear (default `6`) |
+| `--list-chats` | print the chat titles the locator sees, click nothing |
 | `--click-duration SECONDS` | glide the cursor for this long before each click (default `0`: a jump) |
 | `--click-settle SECONDS` | pause after each click (default `0`) |
 | `--passcode PIN` | Telegram passcode (prefer `TG_PASSCODE`; the flag is visible in the process list) |
@@ -82,6 +89,10 @@ Everything is environment-driven, so nothing has to be edited in source:
 | `TG_STEP_TIMEOUT` | `4` | default timeout for a visual click step |
 | `TG_UNLOCK_TIMEOUT` | `6` | seconds to wait for lock screen / main UI |
 | `TG_ACCOUNT` | `1` | which account row to open, counting from the top |
+| `TG_CHAT` | — | chat to open by name after the accounts; unset stops there |
+| `TG_CHAT_CLICK` | `open` | `open` presses the row's button, `row` clicks the row |
+| `TG_CHAT_BUTTON` | `open` | label of that button |
+| `TG_CHAT_TIMEOUT` | `6` | seconds to wait for the chat to show up |
 | `TG_CLICK_DURATION` | `0` | cursor glide per click in seconds; `0` jumps straight there |
 | `TG_CLICK_SETTLE` | `0` | pause after each click in seconds |
 | `TG_MATCH_THRESHOLD` | `0.55` | template score in `[0, 1]` |
@@ -172,9 +183,9 @@ changes to itself.
 
 | Layer | Modules | Runs on |
 |---|---|---|
-| Pure logic | `geometry`, `vision`, `detectors`, `unlock`, `actions`, `runner`, `steps`, `locator`, `process`, `config` | any OS — unit-tested in CI |
+| Pure logic | `geometry`, `vision`, `detectors`, `unlock`, `actions`, `runner`, `steps`, `locator`, `process`, `config`, `uia` (tree records), `chats` (title matching) | any OS — unit-tested in CI |
 | Windows I/O | `capture`, `mouse`, `windows`, `dpi`, `lockscreen`, `interaction`, `debug` | Windows |
-| Recipes | `telegram_steps` (detectors/targets), `telegram_unlock` (screen), `telegram`, `recipes`, `workflow` | mixed |
+| Recipes | `telegram_steps` (detectors/targets), `telegram_unlock` (screen), `telegram_chats` (open by name), `telegram`, `recipes`, `workflow` | mixed |
 | UX | `cli`, `doctor`, `__main__` | any OS |
 
 Windows-only imports are lazy or confined to the I/O layer, which is why the
@@ -190,6 +201,25 @@ misfires during development. If a target ever stops responding to an instant
 click, the glide is one flag away — `--click-duration 0.25 --click-settle 0.12` —
 and the visual stability gate (two agreeing frames before acting) still protects
 against clicking mid-animation either way.
+
+### Opening a chat by name
+
+`--chat NAME` (or `TG_CHAT`) adds one step after the account picker: find the row
+whose **title** matches `NAME`, then click the **`Open` button inside that row** —
+not the row, which would only select it. Matching ignores case, padding, invisible
+joiners and the Arabic/Persian spelling of the same letters, and a row label that
+carries the preview and the date still matches the title alone. Two chats that
+start with the same words are told apart by preferring the exact title, and a row
+without a button of its own never borrows a neighbour's.
+
+The lookup reads Telegram's **UI Automation tree**, not pixels: the app publishes
+the exact title it drew, so themes, fonts and DPI do not matter, and the button
+comes with its own rectangle — no template assets to recapture. The step polls
+until the chat appears (`--chat-timeout`), and the click jumps instantly like every
+other click in this workflow. If a row genuinely has no accessible button, the step
+fails and says so instead of clicking the row for you; `--chat-click row` is the
+explicit opt-in for that. `--list-chats` prints what the locator sees, which is the
+first thing to run if a name does not match.
 
 ### Detection notes
 
@@ -236,6 +266,7 @@ Frequent causes and fixes:
 |---|---|---|
 | "neither menu button nor open drawer detected" | templates predate a Telegram redesign, or the window is too small | recapture `tg_launcher/assets/menu_button.png`, keep the window ≥ 900×700 |
 | "passcode typed but the lock screen is still visible" | wrong passcode | set `TG_PASSCODE` |
+| a chat is not found | run `--list-chats` (or `--list-steps`) to see the titles the accessibility tree exposes; `--debug` dumps the tree when the step fails | widen the match with a distinctive fragment of the title, or pass `--chat-button` if the button is not labelled `Open` |
 | the wrong account opens | the account list is read top to bottom; the click lands on the row, not on a stored "account 1" | pick the row explicitly with `--account N` (the step log says `clicked account 1 of 3 at (x,y)`). With `--debug` you also get `debug/*_account_rows.png` — the region with every detected row numbered — and `*account_roi*.png` when the step fails |
 | "neither the passcode screen nor the main UI was recognized" | the window shows something the detectors do not know: an update dialog, a light theme, a redesigned layout, or a stale template | leave Telegram open and run `tg-launcher --doctor`: the *window state* line says whether the window looks like the passcode screen, the main UI, or neither; rerun with `--debug` to save the frame (`debug/*unlock-unknown.png`) and log its UIA tree, then recapture the templates or adjust `LockScreenStyle` |
 | "could not bring it to the foreground" | window is hung or on another virtual desktop | move it to the current desktop / restart Telegram |
@@ -284,6 +315,8 @@ Windows, on Python 3.10 and 3.12.
   recapturing the two template assets.
 * The tool types into the foreground window, so do not use the mouse/keyboard while
   it runs.
+* Chat lookup needs the app's accessibility tree; an app that publishes no control
+  names cannot be searched this way (run `--list-chats` to check).
 
 ## Security
 

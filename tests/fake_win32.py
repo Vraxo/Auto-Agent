@@ -73,6 +73,9 @@ def install() -> FakeDesktop:
     def client_to_screen(hwnd: int, point: tuple[int, int]) -> tuple[int, int]:
         return point[0] + desktop.origin[0], point[1] + desktop.origin[1]
 
+    def screen_to_client(hwnd: int, point: tuple[int, int]) -> tuple[int, int]:
+        return point[0] - desktop.origin[0], point[1] - desktop.origin[1]
+
     def enum_windows(callback: Any, param: Any) -> bool:
         callback(desktop.hwnd, param)
         return True
@@ -93,6 +96,7 @@ def install() -> FakeDesktop:
         GetWindowText=lambda hwnd: desktop.title if is_window(hwnd) else "",
         GetClientRect=lambda hwnd: (0, 0, *desktop.client_size),
         ClientToScreen=client_to_screen,
+        ScreenToClient=screen_to_client,
         EnumWindows=enum_windows,
     )
 

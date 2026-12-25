@@ -143,3 +143,40 @@ def test_click_timing_options_override_the_setting() -> None:
         assert get_settings().click_duration == 0.0
     finally:
         reset_settings()
+
+
+def test_chat_options_override_the_setting() -> None:
+    from tg_launcher.cli import _apply_overrides
+    from tg_launcher.config import get_settings, reset_settings
+
+    reset_settings()
+    try:
+        _apply_overrides(build_parser().parse_args(["--chat", "Baraye Azadi App"]))
+        assert get_settings().chat == "Baraye Azadi App"
+        assert get_settings().chat_click == "open"
+
+        _apply_overrides(
+            build_parser().parse_args(
+                ["--chat-click", "row", "--chat-button", "باز کردن", "--chat-timeout", "1.5"]
+            )
+        )
+        assert get_settings().chat_click == "row"
+        assert get_settings().chat_button == "باز کردن"
+        assert get_settings().chat_timeout == pytest.approx(1.5)
+
+        # An explicitly empty name turns the step off again.
+        _apply_overrides(build_parser().parse_args(["--chat", "  "]))
+        assert get_settings().chat is None
+    finally:
+        reset_settings()
+
+
+def test_unknown_chat_click_mode_is_rejected() -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        build_parser().parse_args(["--chat-click", "double"])
+    assert excinfo.value.code == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="on Windows it really looks at the app")
+def test_list_chats_needs_windows() -> None:
+    assert main(["--list-chats"]) == EXIT_UNSUPPORTED

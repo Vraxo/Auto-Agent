@@ -107,3 +107,40 @@ def test_click_timing_from_the_environment() -> None:
     # Nonsense and negative values fall back to instant.
     for raw in ("-1", "fast", "", "99"):
         assert Settings.from_env({"TG_CLICK_DURATION": raw}).click_duration == 0.0
+
+
+def test_chat_is_off_by_default() -> None:
+    settings = Settings.from_env({})
+    assert settings.chat is None
+    assert settings.chat_click == "open"
+    assert settings.chat_button == "open"
+    assert settings.chat_timeout == pytest.approx(6.0)
+
+
+def test_chat_from_the_environment() -> None:
+    settings = Settings.from_env({"TG_CHAT": "  Baraye Azadi App  "})
+    assert settings.chat == "Baraye Azadi App"
+
+
+def test_blank_chat_means_none() -> None:
+    for raw in ("", "   "):
+        assert Settings.from_env({"TG_CHAT": raw}).chat is None
+
+
+def test_chat_click_falls_back_to_the_button() -> None:
+    assert Settings.from_env({"TG_CHAT_CLICK": "row"}).chat_click == "row"
+    assert Settings.from_env({"TG_CHAT_CLICK": "ROW "}).chat_click == "row"
+    # Anything else must not silently click the row.
+    for raw in ("", "chat", "frist"):
+        assert Settings.from_env({"TG_CHAT_CLICK": raw}).chat_click == "open"
+
+
+def test_chat_button_label_from_the_environment() -> None:
+    assert Settings.from_env({"TG_CHAT_BUTTON": "باز کردن"}).chat_button == "باز کردن"
+    assert Settings.from_env({"TG_CHAT_BUTTON": "  "}).chat_button == "open"
+
+
+def test_chat_timeout_from_the_environment() -> None:
+    assert Settings.from_env({"TG_CHAT_TIMEOUT": "2.5"}).chat_timeout == pytest.approx(2.5)
+    for raw in ("0", "-3", "soon", "600"):
+        assert Settings.from_env({"TG_CHAT_TIMEOUT": raw}).chat_timeout == pytest.approx(6.0)

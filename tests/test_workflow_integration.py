@@ -388,3 +388,82 @@ def test_account_step_skips_the_selected_row_highlight(desktop, monkeypatch) -> 
     clicks, _frame = run_account_step(desktop, monkeypatch, switcher_frame())
     ((_cx, cy),) = clicks
     assert 160 <= cy <= 230, clicks
+
+
+def chat_tree() -> fake_uiautomation.FakeControl:
+    """The chat list from the screenshot, as the accessibility tree exposes it."""
+    return fake_uiautomation.window(
+        children=[
+            fake_uiautomation.control(
+                "Chats",
+                kind="ListControl",
+                bounds=fake_uiautomation.rect(116, 900, 444, 400),
+                children=[
+                    fake_uiautomation.control(
+                        "Baraye Azadi App",
+                        kind="ListItemControl",
+                        bounds=fake_uiautomation.rect(116, 960, 444, 64),
+                        children=[
+                            fake_uiautomation.control(
+                                "Open",
+                                kind="ButtonControl",
+                                bounds=fake_uiautomation.rect(480, 994, 70, 22),
+                            )
+                        ],
+                    ),
+                    fake_uiautomation.control(
+                        "PishikVPN Bot",
+                        kind="ListItemControl",
+                        bounds=fake_uiautomation.rect(116, 1024, 444, 64),
+                    ),
+                ],
+            )
+        ]
+    )
+
+
+def test_chat_step_runs_after_the_account_picker(desktop, monkeypatch, automation) -> None:
+    """The whole recipe, ending with the row's Open button instead of the row."""
+    configure(step_timeout=2.0, launch_timeout=1.0, poll_interval=0.01)
+    automation.root = chat_tree()
+    workflow_module = importlib.import_module("tg_launcher.workflow")
+    telegram_chats = importlib.import_module("tg_launcher.telegram_chats")
+    capture = importlib.import_module("tg_launcher.capture")
+
+    monkeypatch.setattr(workflow_module, "is_running", lambda executable: True)
+    monkeypatch.setattr(workflow_module, "get_pids", lambda executable, **kwargs: {desktop.pid})
+
+    frames = frames_in_click_order()
+    state = {"phase": 0}
+    monkeypatch.setattr(capture, "grab_client_rgb", lambda hwnd, **kwargs: frames[state["phase"]])
+    desktop.on_click = lambda count: state.__setitem__("phase", min(count, len(frames) - 1))
+
+    workflow = workflow_module.Workflow(
+        app=workflow_module.AppSpec(
+            executable="Telegram.exe",
+            launcher_name="Telegram",
+            title_match=lambda title: title == "Telegram",
+        ),
+        steps=[
+            workflow_module.unlock(
+                "unlock", lambda ctx: StepResult(True, "assumed unlocked"), required=False
+            ),
+            workflow_module.click(tg.MENU_TARGET),
+            workflow_module.click(tg.CHEVRON_TARGET),
+            workflow_module.click(tg.ACCOUNT_TARGET),
+            telegram_chats.open_chat_step("Baraye Azadi App"),
+        ],
+    )
+
+    report = workflow.execute()
+
+    assert report.ok, report.summary()
+    assert [outcome.status for outcome in report.outcomes] == ["ok"] * 5
+    assert len(desktop.clicks) == 4
+
+    origin_x, origin_y = desktop.origin
+    last = desktop.clicks[-1]
+    client = (last[0] - origin_x, last[1] - origin_y)
+    # The pill, in client coordinates: not the row, not the avatar, not the title.
+    assert 380 <= client[0] <= 450, client
+    assert 944 <= client[1] <= 966, client
