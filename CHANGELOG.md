@@ -1,0 +1,82 @@
+# Changelog
+
+All notable changes to this project are documented here. The format loosely
+follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
+[Semantic Versioning](https://semver.org/).
+
+## [1.1.0]
+
+A hardening and testability pass: the behaviour is the same, but the code is now
+typed, tested, observable, and documented.
+
+### Added
+
+* **CLI** (`tg-launcher` / `python -m tg_launcher`) with `--dry-run`, `--doctor`,
+  `--list-steps`, `--debug`, `--passcode`, per-phase timeouts, `--debug-dir`,
+  verbosity flags and meaningful exit codes. `automate.py` is now a thin,
+  still-compatible wrapper around it.
+* **Diagnostics** (`--doctor`): platform, Python, dependency versions, template
+  assets, Telegram launcher/process/window, DPI awareness, and a warning when the
+  built-in default passcode is in use.
+* **Dry-run mode** that detects and reports UI elements without moving the mouse
+  or typing the PIN.
+* **Debug artifacts**: screenshots of failed matches (with the searched region
+  outlined) and of the account-row ROI, written to a configurable directory.
+* **Typed settings object** (`config.Settings`) built from `TG_*` environment
+  variables, with validation, redacted passcode, and runtime overrides.
+* **Structured run reports** (`RunReport`, `StepOutcome`) with per-step status,
+  timings, attempt counts and a summary line.
+* **Per-step retries** for flaky visual steps; the menu and chevron steps use one.
+* **Test suite** (100+ tests) plus fake `pywin32`/`uiautomation` modules so the real
+  workflow — launch → unlock → three clicks — runs end-to-end without Windows.
+* **Tooling**: `pyproject.toml` (hatchling, dependencies, console script),
+  `requirements.txt`, ruff, mypy, pytest/coverage config, pre-commit hooks,
+  GitHub Actions CI (Linux + Windows, Python 3.10/3.12), `.editorconfig`, `py.typed`.
+* **README** and this changelog.
+
+### Changed
+
+* `steps`, `vision`, `detectors`, `runner`, `geometry`, `locator`, `process` and
+  `config` are now free of Windows imports, so they can be imported and tested
+  anywhere. Windows I/O lives in `capture`/`mouse`/`windows`/`interaction`/`debug`.
+* The lock-screen and account-row heuristics moved to `detectors` (pure functions);
+  `lockscreen` and `vision` re-export them for compatibility.
+* The unlock step moved to `telegram_unlock`, so `telegram_steps` is pure detection.
+* `Workflow` gained `execute()` (returns a report) while `run()` still returns bool.
+* Print-based output replaced by the `logging` module, configured by the CLI only
+  (informational output on stdout, warnings/errors on stderr).
+* Start Menu lookup now searches the machine-wide Programs folder as well as the
+  per-user one, ranks exact matches first, and expands environment variables in
+  install-path candidates.
+* Template matching caches grayscale templates per scale, converts each ROI once,
+  tries the most likely scales first and stops early on a very good match.
+* Process discovery caches `tasklist` output for 0.5 s (the window finder polls it).
+* `capture` creates the `mss` grabber lazily, serializes grabs, and has `close_capture()`
+  for a clean shutdown.
+
+### Fixed
+
+* **Clicks near animated elements**: the stability gate never accepted the first
+  sighting, but a refactor made it click on the first frame; it now really requires
+  two consecutive stable detections (regression covered by tests).
+* **False positives from flat templates**: a uniform region and uniform template
+  score a perfect 1.0 with normalized cross-correlation, producing phantom clicks.
+  Templates with negligible variance are now rejected at load time.
+* `ensure_app_ready` no longer calls `sys.exit()` from library code; it returns
+  `None` and the CLI maps that to exit code 1.
+* A failed `os.startfile` (missing shortcut, non-Windows host) is reported instead of
+  aborting the run.
+* `focus_window`'s minimize/restore fallback no longer masks `pywintypes.error`.
+* `anchored_rect` raises a clear error if used without a previous click instead of
+  a `TypeError` on `None`.
+* The account-row detector no longer hard-codes a 160 px horizontal cutoff; it
+  scales with the search region so different drawer widths still work.
+* `find_first_account_in_roi` no longer slices empty components or divides by zero
+  on degenerate blobs.
+* Settings and `TemplateMatcher` no longer read env/`0.55` in two places.
+
+### Removed
+
+* Committed `__pycache__` bytecode from the repository (it is generated output).
+* The unused `actions.pyc` leftover and duplicated template-matching code inside
+  `telegram_steps._find_template_in_client`.

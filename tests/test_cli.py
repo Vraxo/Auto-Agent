@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+import sys
+
+import pytest
+
+from tg_launcher import __version__, config
+from tg_launcher.cli import (
+    EXIT_OK,
+    EXIT_UNSUPPORTED,
+    EXIT_WORKFLOW_FAILED,
+    build_parser,
+    main,
+)
+
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="requires Windows")
+
+
+def test_defaults() -> None:
+    args = build_parser().parse_args([])
+    assert args.app == "telegram"
+    assert args.dry_run is False
+    assert args.doctor is False
+    assert args.passcode is None
+
+
+def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        build_parser().parse_args(["--version"])
+    assert excinfo.value.code == 0
+    assert __version__ in capsys.readouterr().out
+
+
+def test_unknown_app_is_rejected() -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        build_parser().parse_args(["--app", "slack"])
+    assert excinfo.value.code == 2
+
+
+def test_invalid_timeout_is_rejected() -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        build_parser().parse_args(["--step-timeout", "soon"])
+    assert excinfo.value.code == 2
+
+
+def test_overrides_reach_settings() -> None:
+    code = main(
+        [
+            "--step-timeout",
+            "2.5",
+            "--launch-timeout",
+            "7",
+            "--unlock-timeout",
+            "3",
+            "--passcode",
+            "9999",
+        ]
+    )
+    settings = config.get_settings()
+    assert settings.step_timeout == pytest.approx(2.5)
+    assert settings.launch_timeout == pytest.approx(7.0)
+    assert settings.unlock_timeout == pytest.approx(3.0)
+    assert settings.unlock_timeout_after_launch == pytest.approx(3.0)
+    assert settings.passcode == "9999"
+    if sys.platform != "win32":
+        assert code == EXIT_UNSUPPORTED
+
+
+def test_negative_timeouts_are_clamped() -> None:
+    main(["--step-timeout", "-5"])
+    assert config.get_settings().step_timeout >= 0.1
+
+
+def test_debug_dir_override(tmp_path) -> None:
+    main(["--debug-dir", str(tmp_path)])
+    assert config.get_settings().debug_dir == tmp_path
+
+
+def test_doctor_exit_code() -> None:
+    code = main(["--doctor"])
+    if sys.platform == "win32":
+        assert code in {EXIT_OK, EXIT_WORKFLOW_FAILED}
+    else:
+        # The platform check fails off Windows.
+        assert code == EXIT_WORKFLOW_FAILED
+
+
+def test_run_refuses_non_windows(caplog) -> None:
+    if sys.platform == "win32":
+        pytest.skip("non-Windows behaviour")
+    assert main([]) == EXIT_UNSUPPORTED
+    assert any("only runs on Windows" in record.getMessage() for record in caplog.records)
+
+
+@windows_only
+def test_dry_run_on_windows() -> None:  # pragma: no cover - runs in Windows CI
+    assert main(["--dry-run", "--step-timeout", "0.2", "--launch-timeout", "0.2"]) in {
+        EXIT_OK,
+        EXIT_WORKFLOW_FAILED,
+    }
+
+
+def test_list_steps() -> None:
+    if sys.platform != "win32":
+        pytest.skip("the recipe imports Windows-only modules")
+    assert main(["--list-steps"]) == EXIT_OK

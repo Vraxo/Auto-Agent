@@ -1,0 +1,89 @@
+"""The real template assets against synthesized Telegram frames."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from tg_launcher import telegram_steps as tg
+from tg_launcher.detectors import find_first_account_in_roi
+from tg_launcher.steps import anchored_rect, fixed_rect
+
+
+def asset(name: str) -> np.ndarray:
+    return np.asarray(Image.open(tg.ASSETS_DIR / name).convert("RGB"))
+
+
+def frame_with(image: np.ndarray, left: int = 15, top: int = 20, size=(700, 900)) -> np.ndarray:
+    frame = np.full((size[0], size[1], 3), 40, dtype=np.uint8)
+    frame[top : top + image.shape[0], left : left + image.shape[1]] = image
+    return frame
+
+
+def test_assets_are_present() -> None:
+    assert tg.missing_templates() == []
+
+
+def test_main_ui_detected_by_menu_button() -> None:
+    assert tg.is_main_ui_visible(frame_with(asset("menu_button.png"))) is True
+
+
+def test_main_ui_detected_by_open_drawer() -> None:
+    chevron = asset("chevron_button.png")[::-1]  # flipped = switcher open
+    assert tg.is_main_ui_visible(frame_with(chevron)) is True
+
+
+def test_main_ui_not_detected_on_empty_frame() -> None:
+    assert tg.is_main_ui_visible(np.full((700, 900, 3), 40, dtype=np.uint8)) is False
+    assert tg.is_main_ui_visible(np.zeros((10, 10, 3), dtype=np.uint8)) is False
+
+
+def test_regions_are_client_relative() -> None:
+    assert tg.MENU_REGION.rect(900, 700) == (0, 0, 320, 240)
+    assert tg.DRAWER_REGION.rect(900, 700) == (0, 0, 450, 450)
+    assert tg.CHEVRON_ANCHOR_REGION.rect(900, 700, (500, 300)) == (360, 160, 1000, 800)
+    assert tg.ACCOUNT_ANCHOR_REGION.rect(900, 700, (500, 300)) == (50, 310, 500, 650)
+
+
+def test_targets_are_wired_up() -> None:
+    assert tg.MENU_TARGET.needs_anchor is False
+    assert tg.CHEVRON_TARGET.needs_anchor is True
+    assert tg.ACCOUNT_TARGET.needs_anchor is True
+    assert "open" in tg.CHEVRON_TARGET.skip_states
+    assert tg.ACCOUNT_TARGET.probes[0].min_w == 120
+
+
+def test_account_target_region_matches_detector_minimum() -> None:
+    """The account ROI must be big enough for find_first_account_in_roi."""
+    anchor = (600, 400)
+    left, top, right, bottom = tg.ACCOUNT_ANCHOR_REGION.rect(900, 700, anchor)
+    assert right - left >= 120
+    assert bottom - top >= 60
+
+
+def test_account_row_inside_the_real_search_region() -> None:
+    """End-to-end: synthesize the drawer, crop the configured region, detect the row."""
+    frame = np.full((700, 900, 3), 255, dtype=np.uint8)
+    anchor = (600, 300)
+    left, top, right, bottom = tg.ACCOUNT_ANCHOR_REGION.rect(900, 700, anchor)
+    left, top = max(0, left), max(0, top)
+    right, bottom = min(900, right), min(700, bottom)
+
+    panel_top = top + 20
+    frame[panel_top, left:right] = 240  # divider under the header
+    frame[panel_top + 30 : panel_top + 110, left + 30 : left + 110] = (200, 60, 60)  # avatar
+
+    roi = frame[top:bottom, left:right]
+    result = find_first_account_in_roi(roi)
+    assert result is not None
+    cx, cy = result
+    assert left + cx == pytest.approx(left + 70, abs=3)
+    assert top + cy == pytest.approx(panel_top + 70, abs=5)
+
+
+def test_fixed_and_anchored_regions_are_clamped_by_probe_runner() -> None:
+    # Regions may be negative; the probe clamps them before slicing.
+    region = fixed_rect(-100, -100, 50, 50)
+    assert region.rect(900, 700) == (-100, -100, 50, 50)
+    assert anchored_rect(-500, -500, 10, 10).rect(900, 700, (100, 100)) == (-400, -400, 110, 110)
