@@ -31,7 +31,12 @@ jobs:
       - name: Lint
         run: ruff check --output-format=github .
       - name: Types
-        run: mypy
+        shell: bash
+        run: mypy 2>&1 | tee mypy.log
+      - name: Surface type errors
+        if: failure()
+        shell: bash
+        run: tail -n 40 mypy.log | while IFS= read -r line; do echo "::error title=mypy::$line"; done
 
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python }})
@@ -51,7 +56,18 @@ jobs:
       - name: Install
         run: pip install -e ".[dev]"
       - name: Test
-        run: pytest --cov --cov-report=term-missing
+        shell: bash
+        run: pytest --cov --cov-report=term-missing 2>&1 | tee pytest.log
+      - name: Surface test failures
+        if: failure()
+        shell: bash
+        run: |
+          grep -E "^(FAILED|ERROR)" pytest.log | head -40 | while IFS= read -r line; do
+            echo "::error title=pytest::$line"
+          done
+          tail -n 60 pytest.log | while IFS= read -r line; do
+            echo "::error title=pytest log::$line"
+          done
 
   package:
     name: build wheel
