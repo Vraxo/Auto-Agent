@@ -1,47 +1,31 @@
-"""The lock-screen step of the Telegram recipe.
+"""Telegram's unlock step, assembled from the generic passcode-screen action.
 
-Kept apart from :mod:`tg_launcher.telegram_steps` so that the pure detectors
-stay importable without pywin32/UIAutomation.
+Everything app-specific is in this one screen description: what the passcode
+screen looks like, the UI Automation controls it exposes, and how to tell that
+Telegram is ready for use.
 """
 
 from __future__ import annotations
 
-import logging
-
-from .config import get_settings
-from .lockscreen import dump_telegram_uia, lock_screen_in_array, wait_and_unlock
+from .lockscreen import TELEGRAM_UIA_CHECKS, dump_uia_tree, lock_screen_in_array
 from .runner import Context, StepResult
 from .telegram_steps import is_main_ui_visible
+from .unlock import PasscodeScreen, unlock_step
 
-log = logging.getLogger(__name__)
+TELEGRAM_SCREEN = PasscodeScreen(
+    detector=lock_screen_in_array,
+    uia_checks=TELEGRAM_UIA_CHECKS,
+    main_ui_detector=is_main_ui_visible,
+    on_unknown=dump_uia_tree,
+)
 
-_OUTCOME_MESSAGES = {
-    "unlocked": (True, "entered PIN, lock screen cleared"),
-    "already_unlocked": (True, "already logged in (main UI visible)"),
-    "pin_failed": (False, "PIN entered but lock screen still visible"),
-    "foreground_failed": (False, "could not focus Telegram for PIN entry"),
-}
+#: The ready-made "unlock Telegram if it asks for the passcode" step.
+UNLOCK_STEP = unlock_step("unlock", TELEGRAM_SCREEN, required=False)
 
 
 def step_unlock_if_locked(ctx: Context) -> StepResult:
-    """Unlock Telegram if it shows its local passcode screen."""
-    if ctx.dry_run:
-        from .capture import grab_client_rgb
+    """Back-compatible function form of :data:`UNLOCK_STEP`."""
+    return UNLOCK_STEP.fn(ctx)
 
-        frame = grab_client_rgb(ctx.hwnd)
-        if frame is None:
-            return StepResult(False, "dry-run: no frame available")
-        locked = lock_screen_in_array(frame)
-        return StepResult(True, f"dry-run: lock screen {'detected' if locked else 'not detected'}")
 
-    settings = get_settings()
-    timeout = settings.unlock_timeout_after_launch if ctx.launched else settings.unlock_timeout_warm
-    outcome = wait_and_unlock(ctx.hwnd, timeout=timeout, main_ui_detector=is_main_ui_visible)
-
-    if outcome in _OUTCOME_MESSAGES:
-        ok, message = _OUTCOME_MESSAGES[outcome]
-        return StepResult(ok, message)
-
-    if settings.debug:
-        dump_telegram_uia(ctx.hwnd)
-    return StepResult(True, "neither lock screen nor main UI recognized")
+__all__ = ["TELEGRAM_SCREEN", "UNLOCK_STEP", "step_unlock_if_locked"]

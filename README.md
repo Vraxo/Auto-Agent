@@ -46,13 +46,15 @@ python -m tg_launcher                 # do the thing
 python automate.py                    # identical, for existing shortcuts
 tg-launcher --dry-run                 # report what would be clicked, click nothing
 tg-launcher --doctor                  # environment diagnostics
-tg-launcher --list-steps              # show the recipe
+tg-launcher --list-apps               # which recipes exist
+tg-launcher --app telegram --list-steps   # show a recipe's steps
 tg-launcher -v --debug                # verbose logs + screenshots of failed matches
 ```
 
 | Option | Meaning |
 |---|---|
-| `--app {telegram}` | which recipe to run (default `telegram`) |
+| `--app NAME` | which recipe to run (default `telegram`; see `--list-apps`) |
+| `--list-apps` | list the registered recipes and exit |
 | `--dry-run` | detect UI elements and report, without moving the mouse or typing |
 | `--doctor` | check Python, dependencies, templates, Telegram, DPI, settings |
 | `--list-steps` | print the steps of the recipe and exit |
@@ -104,13 +106,62 @@ captures the client area → matches templates at 12 scales → requires the det
 to repeat on two consecutive frames (so animated UI is never clicked mid-flight) →
 glides the cursor and clicks → records the click as the anchor for anchored probes.
 
+### Composing actions
+
+Steps are cheap to build, so a recipe is written by combining pieces instead of
+writing control flow:
+
+```python
+from tg_launcher.actions import click_step, sequence, when, with_retries, press_keys
+from tg_launcher.steps import wait_target, fractional_rect, centered_rect
+from tg_launcher.unlock import PasscodeScreen, unlock_step
+
+MY_SCREEN = PasscodeScreen(detector=my_lock_detector, uia_checks=MY_CONTROLS)
+
+steps = [
+    unlock_step("unlock", MY_SCREEN),  # generic: screen + I/O
+    click_step(MY_MENU_TARGET, retries=1),
+    wait_target("main-ui", look(whole_frame(), MY_MAIN_UI)),  # waits, never clicks
+    press_keys("{Esc}", name="close-drawer"),
+    sequence(
+        "open-settings",  # a unit, retried as one
+        click_step(SETTINGS_TARGET),
+        with_retries(click_step(ADVANCED_TARGET), retries=2),
+    ),
+    when(click_step(LANGUAGE_TARGET), lambda ctx: ctx.launched),
+]
+```
+
+| Helper | What it does |
+|---|---|
+| `to_step(name, fn)` | wrap any callable as a step (escape hatch) |
+| `click_step(target)` / `wait_step(target)` | run a `ClickTarget`; `wait_target(...)` builds one that only reports |
+| `sequence(name, *steps)` | group steps, stop at the first failure |
+| `optional(step)` / `required(step)` / `with_retries(step, n)` | adjust one step |
+| `when(step, predicate)` | skip unless the predicate holds |
+| `guard(name, predicate, message)` | fail early when a precondition is broken |
+| `press_keys(keys)` / `wait_seconds(n)` | keyboard and pauses (dry-run aware) |
+
+Screens are described, not coded: `PasscodeScreen` says what the passcode screen
+looks like (`detector`), which UI Automation controls it has (`uia_checks`), what
+"ready" looks like (`main_ui_detector`) and how to dump a UIA tree when neither
+matches (`on_unknown`); `UnlockIO` supplies grab/focus/keys/UIA so the logic can
+be exercised with fakes. Regions can be described as fractions of the window
+(`fractional_rect`, `centered_rect`, `inset_region`, `union_regions`), so layouts
+survive resizing. Detection thresholds live in `LockScreenStyle` (defaults in
+`DEFAULT_LOCK_SCREEN_STYLE`), so another app's accent colour is a parameter.
+
+Adding an app means adding a module with `build_workflow()` and one entry in
+`tg_launcher/recipes.py` — the CLI picks it up (`--app`, `--list-apps`) with no
+changes to itself.
+
 ### Module map
 
 | Layer | Modules | Runs on |
 |---|---|---|
-| Pure logic | `geometry`, `vision`, `detectors`, `runner`, `steps`, `locator`, `process`, `config` | any OS — unit-tested in CI |
+| Pure logic | `geometry`, `vision`, `detectors`, `unlock`, `actions`, `runner`, `steps`, `locator`, `process`, `config` | any OS — unit-tested in CI |
 | Windows I/O | `capture`, `mouse`, `windows`, `dpi`, `lockscreen`, `interaction`, `debug` | Windows |
-| Recipes | `telegram_steps` (detectors/targets), `telegram_unlock`, `telegram`, `workflow` | mixed |
+| Recipes | `telegram_steps` (detectors/targets), `telegram_unlock` (screen), `telegram`, `recipes`, `workflow` | mixed |
 | UX | `cli`, `doctor`, `__main__` | any OS |
 
 Windows-only imports are lazy or confined to the I/O layer, which is why the
@@ -177,7 +228,10 @@ desktop, then feeds synthetic Telegram frames to the **real** workflow:
   account-row heuristics against synthesized frames, plus the real template assets.
 * `test_vision.py` — matching, scaling, flipping, caching and the uniform-template guard.
 * `test_runner.py`, `test_steps.py` — retries, optional steps, anchors, skip states,
-  clamping, timeouts and failure hooks.
+  clamping, timeouts, failure hooks, region combinators and target actions.
+* `test_actions.py`, `test_unlock.py`, `test_recipes.py` — the composition layer:
+  sequences, conditionals, retries, typed keys, and the whole unlock flow against
+  a fake `UnlockIO` — no desktop, screenshots or cursor needed.
 
 Windows-only modules are excluded from coverage accounting (`pyproject.toml`):
 their behaviour is verified on a real desktop, and structurally by the fakes.

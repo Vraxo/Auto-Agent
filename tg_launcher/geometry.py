@@ -50,6 +50,44 @@ def aspect_ratio(width: int, height: int) -> float:
     return width / height if height else 0.0
 
 
+def rect_size(rect: Rect) -> tuple[int, int]:
+    """``(width, height)`` of an inclusive box."""
+    left, top, right, bottom = rect
+    return right - left, bottom - top
+
+
+def union_rect(*rects: Rect) -> Rect:
+    """Smallest box containing every given box (``(0, 0, 0, 0)`` when empty)."""
+    if not rects:
+        return (0, 0, 0, 0)
+    lefts, tops, rights, bottoms = zip(*rects, strict=True)
+    return min(lefts), min(tops), max(rights), max(bottoms)
+
+
+def intersect_rect(a: Rect, b: Rect) -> Rect | None:
+    """Overlap of two boxes, or ``None`` when they do not intersect."""
+    left = max(a[0], b[0])
+    top = max(a[1], b[1])
+    right = min(a[2], b[2])
+    bottom = min(a[3], b[3])
+    if right < left or bottom < top:
+        return None
+    return left, top, right, bottom
+
+
+def expand_rect(rect: Rect, dx: int, dy: int | None = None) -> Rect:
+    """Grow (or shrink, with negative values) a box on every side."""
+    dy = dx if dy is None else dy
+    left, top, right, bottom = rect
+    return left - dx, top - dy, right + dx, bottom + dy
+
+
+def translate_rect(rect: Rect, dx: int, dy: int) -> Rect:
+    """Move a box without resizing it."""
+    left, top, right, bottom = rect
+    return left + dx, top + dy, right + dx, bottom + dy
+
+
 def clamp_rect(rect: Rect, width: int, height: int) -> Rect:
     """Clamp a rectangle to the ``width x height`` frame.
 

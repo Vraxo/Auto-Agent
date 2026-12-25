@@ -8,12 +8,13 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from .actions import click_step, to_step
 from .config import get_settings
 from .dpi import set_dpi_awareness
 from .locator import find_launcher
 from .process import get_pids, is_running
 from .runner import Context, RunReport, Step, StepResult, run_steps
-from .steps import ClickTarget, build_click_step
+from .steps import ClickTarget
 from .windows import (
     find_window_for_pids,
     focus_window,
@@ -167,9 +168,10 @@ def ensure_app_ready(
     return Context(hwnd=hwnd, launched=launched, dry_run=dry_run)
 
 
+# Kept for compatibility: the app-agnostic constructors live in `actions`.
 def click(target: ClickTarget, required: bool = True, retries: int = 0) -> Step:
-    """A step that waits for a declarative :class:`ClickTarget`, then clicks it."""
-    return Step(target.name, build_click_step(target), required=required, retries=retries)
+    """A step that waits for a declarative :class:`ClickTarget`, then acts on it."""
+    return click_step(target, required=required, retries=retries)
 
 
 def unlock(
@@ -178,4 +180,4 @@ def unlock(
     required: bool = True,
 ) -> Step:
     """A step wrapping an arbitrary callable, e.g. a lock-screen unlock."""
-    return Step(name, fn, required=required)
+    return to_step(name, fn, required=required)

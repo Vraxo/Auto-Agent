@@ -6,8 +6,8 @@ import os
 
 from .runner import RunReport
 from .telegram_steps import ACCOUNT_TARGET, CHEVRON_TARGET, MENU_TARGET
-from .telegram_unlock import step_unlock_if_locked
-from .workflow import AppSpec, Workflow, click, unlock
+from .telegram_unlock import UNLOCK_STEP
+from .workflow import AppSpec, Workflow, click
 
 TELEGRAM = AppSpec(
     executable="Telegram.exe",
@@ -29,7 +29,7 @@ def build_workflow() -> Workflow:
     return Workflow(
         app=TELEGRAM,
         steps=[
-            unlock("unlock", step_unlock_if_locked, required=False),
+            UNLOCK_STEP,
             click(MENU_TARGET, retries=1),
             click(CHEVRON_TARGET, retries=1),
             click(ACCOUNT_TARGET),
