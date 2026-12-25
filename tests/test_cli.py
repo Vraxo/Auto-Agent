@@ -76,13 +76,15 @@ def test_debug_dir_override(tmp_path) -> None:
     assert config.get_settings().debug_dir == tmp_path
 
 
-def test_doctor_exit_code() -> None:
-    code = main(["--doctor"])
-    if sys.platform == "win32":
-        assert code in {EXIT_OK, EXIT_WORKFLOW_FAILED}
-    else:
-        # The platform check fails off Windows.
-        assert code == EXIT_WORKFLOW_FAILED
+def test_doctor_exit_code(monkeypatch) -> None:
+    """0 when every check is fine, 1 when any of them is an error."""
+    from tg_launcher import doctor
+
+    monkeypatch.setattr(doctor, "run_checks", lambda: [doctor.Check("x", "ok", "fine")])
+    assert main(["--doctor"]) == EXIT_OK
+
+    monkeypatch.setattr(doctor, "run_checks", lambda: [doctor.Check("x", "error", "bad")])
+    assert main(["--doctor"]) == EXIT_WORKFLOW_FAILED
 
 
 def test_run_refuses_non_windows(caplog) -> None:
@@ -107,13 +109,18 @@ def test_list_steps() -> None:
 
 
 def test_account_option_overrides_the_setting() -> None:
+    """``--account`` maps onto the setting; anything below 1 is clamped."""
+    from tg_launcher.cli import _apply_overrides
     from tg_launcher.config import get_settings, reset_settings
 
     reset_settings()
     try:
-        assert main(["--account", "0", "--doctor"]) in (0, 1)  # clamped to 1
+        assert build_parser().parse_args([]).account is None
+
+        _apply_overrides(build_parser().parse_args(["--account", "3"]))
+        assert get_settings().account_index == 3
+
+        _apply_overrides(build_parser().parse_args(["--account", "0"]))
         assert get_settings().account_index == 1
-        assert main(["--account", "2", "--doctor"]) in (0, 1)
-        assert get_settings().account_index == 2
     finally:
         reset_settings()
