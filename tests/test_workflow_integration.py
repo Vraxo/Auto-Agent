@@ -261,6 +261,36 @@ def test_full_telegram_recipe_includes_unlock(desktop, automation, monkeypatch) 
         "first_account",
     ]
 
+    # Clicks jump instead of gliding: one cursor position per click, no animation.
+    assert len(desktop.moves) == len(desktop.clicks) == 3
+
+
+def test_glide_can_be_restored(desktop, automation, monkeypatch) -> None:
+    """TG_CLICK_DURATION brings the eased cursor movement back."""
+    from tg_launcher.config import DEFAULT_PASSCODE
+    from tg_launcher.config import configure as set_settings_overrides
+
+    configure(step_timeout=2.5, launch_timeout=1.0, poll_interval=0.01)
+    set_settings_overrides(click_duration=0.03, click_settle=0.0)
+
+    workflow_module = importlib.import_module("tg_launcher.workflow")
+    capture = importlib.import_module("tg_launcher.capture")
+    monkeypatch.setattr(workflow_module, "is_running", lambda executable: True)
+    monkeypatch.setattr(workflow_module, "get_pids", lambda executable, **kwargs: {desktop.pid})
+
+    frames = [lock_screen_frame(), chat_list_frame(), drawer_frame(), switcher_frame()]
+    phase = {"value": 0}
+    monkeypatch.setattr(capture, "grab_client_rgb", lambda hwnd, **kwargs: frames[phase["value"]])
+    automation.on_send_keys = lambda text: phase.__setitem__("value", 1)
+    desktop.on_click = lambda count: phase.__setitem__("value", min(1 + count, len(frames) - 1))
+
+    telegram = importlib.import_module("tg_launcher.telegram")
+    report = telegram.build_workflow().execute()
+
+    assert report.ok, report.summary()
+    assert DEFAULT_PASSCODE in automation.sent_keys[0]
+    assert len(desktop.moves) > len(desktop.clicks)  # glide restored: interpolation
+
 
 def test_unrecognized_window_stops_the_recipe(desktop, automation, monkeypatch) -> None:
     """Neither screen recognized: stop instead of clicking blind.

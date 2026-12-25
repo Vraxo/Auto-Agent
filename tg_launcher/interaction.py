@@ -115,13 +115,18 @@ def click_at_client(
     ctx: Any,
     cx: int,
     cy: int,
-    duration: float = 0.25,
-    settle: float = 0.12,
+    duration: float | None = None,
+    settle: float | None = None,
 ) -> None:
-    """Smoothly move to client coordinates ``(cx, cy)`` and click.
+    """Move to client coordinates ``(cx, cy)`` and click.
 
-    In dry-run mode the click is recorded but not performed.
+    ``duration``/``settle`` default to the settings (instant: ``0``), so a step can
+    pass its own timing when it wants the cursor to glide. In dry-run mode the
+    click is recorded but not performed.
     """
+    settings = get_settings()
+    duration = settings.click_duration if duration is None else duration
+    settle = settings.click_settle if settle is None else settle
     if getattr(ctx, "dry_run", False):
         ctx.last_click = (cx, cy)
         log.info("dry-run: would click client (%d,%d)", cx, cy)

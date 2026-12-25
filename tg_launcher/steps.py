@@ -223,8 +223,11 @@ class ClickTarget:
     #: Explicit timeout; when None, ``settings.step_timeout * timeout_multiplier``.
     timeout: float | None = None
     timeout_multiplier: float = 1.0
-    click_duration: float = 0.25
-    settle: float = 0.12
+    #: Cursor glide before the click; ``None`` follows ``settings.click_duration``
+    #: (instant by default).
+    click_duration: float | None = None
+    #: Pause after the click; ``None`` follows ``settings.click_settle``.
+    settle: float | None = None
     needs_anchor: bool = False
     anchor_error: str = "no anchor from previous click"
     skip_states: frozenset[str] = frozenset()
@@ -240,8 +243,8 @@ class ClickTarget:
     on_fail: HookFn | None = None
 
 
-def click_action(duration: float = 0.25, settle: float = 0.12) -> ActionFn:
-    """Action that glides to the element and clicks it."""
+def click_action(duration: float | None = None, settle: float | None = None) -> ActionFn:
+    """Action that moves to the element and clicks it (instant unless told to glide)."""
 
     def act(ctx: Context, found: Detection) -> StepResult:
         click_at_client(ctx, found.cx, found.cy, duration=duration, settle=settle)

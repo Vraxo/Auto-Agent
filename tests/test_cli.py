@@ -124,3 +124,22 @@ def test_account_option_overrides_the_setting() -> None:
         assert get_settings().account_index == 1
     finally:
         reset_settings()
+
+
+def test_click_timing_options_override_the_setting() -> None:
+    from tg_launcher.cli import _apply_overrides
+    from tg_launcher.config import get_settings, reset_settings
+
+    reset_settings()
+    try:
+        _apply_overrides(build_parser().parse_args(["--click-duration", "0.3"]))
+        assert get_settings().click_duration == pytest.approx(0.3)
+
+        _apply_overrides(build_parser().parse_args(["--click-settle", "-5"]))
+        assert get_settings().click_settle == 0.0  # clamped, never negative
+
+        # Passing the flag literally is what a shell does with `--click-duration 0`.
+        _apply_overrides(build_parser().parse_args(["--click-duration", "0"]))
+        assert get_settings().click_duration == 0.0
+    finally:
+        reset_settings()

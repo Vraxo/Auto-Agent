@@ -188,7 +188,8 @@ def check_settings() -> list[Check]:
             "ok",
             (
                 f"launch={settings.launch_timeout:g}s step={settings.step_timeout:g}s "
-                f"unlock={settings.unlock_timeout:g}s threshold={settings.match_threshold:g}"
+                f"unlock={settings.unlock_timeout:g}s click={settings.click_duration:g}s "
+                f"threshold={settings.match_threshold:g}"
             ),
         ),
         Check(

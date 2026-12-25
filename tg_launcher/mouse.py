@@ -1,8 +1,10 @@
 """Cursor movement and clicking.
 
-Clicks are delivered as a short eased glide rather than a teleport, because a
-sudden jump with an instant click is a strong bot signal for the Telegram
-client and produced more misfires during development.
+Clicks are delivered as a **single jump** by default: ``duration=0`` puts the
+cursor on the target and clicks, which is what makes a run feel instant. A glide
+is still available — ``TG_CLICK_DURATION=0.25`` (or ``--click-duration``) — and it
+is the safer choice if a target turns out to misbehave when clicked without the
+hover/approach the glide provides.
 """
 
 from __future__ import annotations
@@ -17,8 +19,12 @@ MAX_STEPS = 60
 MIN_STEPS = 8
 
 
-def smooth_move(x: int, y: int, duration: float = 0.35, steps: int | None = None) -> None:
-    """Move the cursor from its current position to ``(x, y)`` with an ease-out curve."""
+def smooth_move(x: int, y: int, duration: float = 0.0, steps: int | None = None) -> None:
+    """Move the cursor to ``(x, y)``; ``duration=0`` jumps there in one step."""
+    if duration <= 0:
+        win32api.SetCursorPos((x, y))
+        return
+
     start_x, start_y = win32api.GetCursorPos()
     if steps is None:
         distance = ((x - start_x) ** 2 + (y - start_y) ** 2) ** 0.5
@@ -48,14 +54,14 @@ def click_here() -> None:
     win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
 
 
-def smooth_click_at(x: int, y: int, duration: float = 0.3) -> None:
-    """Glide to screen coordinates ``(x, y)``, then click."""
+def smooth_click_at(x: int, y: int, duration: float = 0.0) -> None:
+    """Move to screen coordinates ``(x, y)``, then click (instant by default)."""
     smooth_move(x, y, duration=duration)
     click_here()
 
 
-def smooth_click(ctrl: object, duration: float = 0.35) -> bool:
-    """Glide to the center of a uiautomation control and click it.
+def smooth_click(ctrl: object, duration: float = 0.0) -> bool:
+    """Move to the center of a uiautomation control and click it.
 
     Returns False if the control has no usable bounding rectangle.
     """
