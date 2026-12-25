@@ -1,7 +1,19 @@
+"""Window discovery, state inspection and foreground handling.
+
+The recurring problem this module solves: a window handle may exist while the
+window is hidden (tray), minimized, cloaked (another virtual desktop) or hung.
+All of those look "found" to naive code but cannot be screenshotted, so
+:func:`is_usable` is the single predicate everything else checks.
+"""
+
+from __future__ import annotations
+
 import ctypes
+import logging
 import time
+from collections.abc import Callable
 from ctypes import wintypes
-from typing import Callable
+from typing import Any
 
 import pywintypes
 import win32api
@@ -9,13 +21,18 @@ import win32con
 import win32gui
 import win32process
 
+log = logging.getLogger(__name__)
+
 _DWMWA_CLOAKED = 14
+
+#: ``ctypes.windll`` only exists on Windows; typing stubs disagree across platforms.
+_windll: Any = getattr(ctypes, "windll", None)
 
 
 def is_hung(hwnd: int) -> bool:
     """True if Windows considers the window's thread not responding."""
     try:
-        return bool(ctypes.windll.user32.IsHungAppWindow(wintypes.HWND(hwnd)))
+        return bool(_windll.user32.IsHungAppWindow(wintypes.HWND(hwnd)))
     except Exception:
         return False
 
@@ -24,7 +41,7 @@ def is_cloaked(hwnd: int) -> bool:
     """True if DWM has cloaked the window (present but not composited)."""
     try:
         cloaked = ctypes.c_int(0)
-        hr = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+        hr = _windll.dwmapi.DwmGetWindowAttribute(
             wintypes.HWND(hwnd),
             ctypes.c_uint(_DWMWA_CLOAKED),
             ctypes.byref(cloaked),
@@ -36,6 +53,7 @@ def is_cloaked(hwnd: int) -> bool:
 
 
 def is_foreground(hwnd: int) -> bool:
+    """True if ``hwnd`` is the foreground window."""
     try:
         return win32gui.GetForegroundWindow() == hwnd
     except Exception:
@@ -43,7 +61,7 @@ def is_foreground(hwnd: int) -> bool:
 
 
 def is_usable(hwnd: int) -> bool:
-    """True if the window exists, is visible, restored, and responsive."""
+    """True if the window exists, is visible, restored, not cloaked, and responsive."""
     try:
         if not win32gui.IsWindow(hwnd):
             return False
@@ -58,6 +76,15 @@ def is_usable(hwnd: int) -> bool:
     except Exception:
         return False
     return True
+
+
+def get_client_size(hwnd: int) -> tuple[int, int]:
+    """``(width, height)`` of the window's client area, or ``(0, 0)``."""
+    try:
+        _, _, width, height = win32gui.GetClientRect(hwnd)
+    except Exception:
+        return 0, 0
+    return int(width), int(height)
 
 
 def window_status(hwnd: int) -> str:
@@ -76,8 +103,8 @@ def window_status(hwnd: int) -> str:
             flags.append("not responding")
         if not is_foreground(hwnd):
             flags.append("not foreground")
-    except Exception as e:
-        return f"error: {e}"
+    except Exception as exc:
+        return f"error: {exc}"
     return ", ".join(flags) if flags else "usable"
 
 
@@ -86,19 +113,20 @@ def find_window_for_pids(
     title_match: Callable[[str], bool] | None = None,
     include_hidden: bool = False,
 ) -> int | None:
-    """Find a top-level window owned by any of `pids`.
+    """Find a top-level window owned by any of ``pids``.
 
-    By default only visible windows are considered. With include_hidden=True,
-    hidden windows are included too - useful for apps minimized to the tray,
+    By default only visible windows are considered. With ``include_hidden``,
+    hidden windows are included too — useful for apps minimized to the tray,
     whose main window still exists but has been hidden. Visible windows are
-    preferred over hidden ones.
+    preferred over hidden ones, and windows whose title matches ``title_match``
+    are preferred over the rest.
     """
     if not pids:
         return None
 
     candidates: list[tuple[int, str, bool]] = []
 
-    def enum_callback(hwnd, _):
+    def enum_callback(hwnd: int, _param: object) -> bool:
         visible = bool(win32gui.IsWindowVisible(hwnd))
         if not include_hidden and not visible:
             return True
@@ -115,8 +143,8 @@ def find_window_for_pids(
 
     try:
         win32gui.EnumWindows(enum_callback, None)
-    except pywintypes.error as e:
-        if e.args[0] not in (0, 109):
+    except pywintypes.error as exc:
+        if exc.args and exc.args[0] not in (0, 109):  # 109: ERROR_BROKEN_PIPE
             raise
 
     if not candidates:
@@ -135,14 +163,15 @@ def find_window_for_pids(
 
 
 def wait_for_window(
-    finder: Callable[[], int | None], timeout: float = 12.0
+    finder: Callable[[], int | None], timeout: float = 12.0, poll: float = 0.1
 ) -> int | None:
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    """Poll ``finder`` until it returns a window handle or ``timeout`` elapses."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         hwnd = finder()
         if hwnd:
             return hwnd
-        time.sleep(0.1)
+        time.sleep(poll)
     return None
 
 
@@ -150,8 +179,8 @@ def reveal_window(hwnd: int) -> bool:
     """Make a hidden or minimized window visible again (e.g. minimized to tray).
 
     Returns True only if the window is actually *usable* afterwards (visible,
-    restored, not cloaked, not hung) — a window that flips IsWindowVisible but
-    is hung or cloaked still counts as failure.
+    restored, not cloaked, not hung) — a window that flips ``IsWindowVisible``
+    but is hung or cloaked still counts as failure.
     """
     if not win32gui.IsWindow(hwnd):
         return False
@@ -165,12 +194,15 @@ def reveal_window(hwnd: int) -> bool:
 
 
 def focus_window(hwnd: int) -> bool:
-    """
-    Bring a window to the foreground, restoring it if hidden or minimized.
-    Does NOT maximize - the window keeps its current size and position.
+    """Bring a window to the foreground, restoring it if hidden or minimized.
 
-    Returns True only if the window is genuinely usable and foreground
-    afterwards; refuses to report success for a hung/cloaked window.
+    Windows only grants ``SetForegroundWindow`` to the process that owns the
+    foreground window; briefly tapping Alt is the long-standing workaround that
+    makes the call succeed. The window keeps its current size and position (it
+    is never maximized).
+
+    Returns True only if the window is genuinely usable and in the foreground
+    afterwards; refuses to report success for a hung or cloaked window.
     """
     if not reveal_window(hwnd):
         return False
@@ -186,12 +218,27 @@ def focus_window(hwnd: int) -> bool:
             win32api.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
 
         time.sleep(0.1)
-        if win32gui.GetForegroundWindow() == hwnd and is_usable(hwnd):
+        if is_foreground(hwnd) and is_usable(hwnd):
             return True
         time.sleep(0.15)
 
-    win32gui.ShowWindow(hwnd, win32con.SW_MINIMIZE)
-    time.sleep(0.08)
-    win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+    # Last resort: the minimize/restore pair gives the window a fresh
+    # activation opportunity on some shells.
+    log.debug("SetForegroundWindow did not stick; trying minimize/restore")
+    try:
+        win32gui.ShowWindow(hwnd, win32con.SW_MINIMIZE)
+        time.sleep(0.08)
+        win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+    except pywintypes.error as exc:
+        log.debug("minimize/restore fallback failed: %s", exc)
+        return False
     time.sleep(0.1)
-    return win32gui.GetForegroundWindow() == hwnd and is_usable(hwnd)
+    return is_foreground(hwnd) and is_usable(hwnd)
+
+
+def foreground_title() -> str:
+    """Title of the current foreground window (for diagnostics)."""
+    try:
+        return win32gui.GetWindowText(win32gui.GetForegroundWindow())
+    except Exception:
+        return ""

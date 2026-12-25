@@ -1,4 +1,13 @@
-from tg_launcher.telegram import launch_telegram
+"""Legacy entry point: ``python automate.py [options]``.
+
+Kept so existing shortcuts keep working. It forwards to the CLI, so
+``python automate.py --dry-run`` and ``python -m tg_launcher --dry-run`` are
+equivalent.
+"""
+
+from __future__ import annotations
+
+from tg_launcher.cli import main
 
 if __name__ == "__main__":
-    launch_telegram()
+    raise SystemExit(main())

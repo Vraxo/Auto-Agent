@@ -1,148 +1,174 @@
+"""Step orchestration: the pure control flow of a workflow.
+
+This module deliberately knows nothing about Windows, screenshots or mice. A
+step is just a callable taking a :class:`Context` and returning a
+:class:`StepResult`; :func:`run_steps` runs them in order, retries the flaky
+ones, records timings and reports what happened.
+"""
+
+from __future__ import annotations
+
+import logging
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Any, Literal
 
-import win32gui
+log = logging.getLogger(__name__)
 
-from .capture import grab_client_rgb
-from .windows import focus_window
+StepStatus = Literal["ok", "failed", "skipped"]
 
 
 @dataclass
 class Context:
+    """State shared between the steps of one run."""
+
     hwnd: int
     last_click: tuple[int, int] | None = None
-    results: dict = field(default_factory=dict)
+    results: dict[str, Any] = field(default_factory=dict)
     launched: bool = False
+    #: Detect and report, but never move the mouse or type anything.
+    dry_run: bool = False
+
+    def record(self, key: str, value: Any) -> None:
+        self.results[key] = value
 
 
-@dataclass
+@dataclass(frozen=True)
 class StepResult:
+    """Outcome of a single step attempt."""
+
     ok: bool
     detail: str = ""
 
+    def __bool__(self) -> bool:
+        return self.ok
 
-@dataclass
+
+@dataclass(frozen=True)
 class Step:
+    """A named unit of work, optionally retried on failure."""
+
     name: str
     fn: Callable[[Context], StepResult]
     required: bool = True
+    #: Extra attempts after the first one fails.
+    retries: int = 0
+    retry_delay: float = 0.25
 
 
-def run_steps(ctx: Context, steps: list[Step]) -> bool:
-    """Run steps in order. Stops on a failed required step."""
-    t0 = time.perf_counter()
+@dataclass(frozen=True)
+class StepOutcome:
+    """What actually happened for one step."""
+
+    name: str
+    status: StepStatus
+    detail: str = ""
+    elapsed_ms: float = 0.0
+    attempts: int = 1
+
+    @property
+    def ok(self) -> bool:
+        return self.status != "failed"
+
+
+@dataclass(frozen=True)
+class RunReport:
+    """Result of running a whole workflow."""
+
+    outcomes: tuple[StepOutcome, ...] = ()
+    elapsed_ms: float = 0.0
+
+    @property
+    def ok(self) -> bool:
+        """True only if steps ran and none of them failed."""
+        return bool(self.outcomes) and all(outcome.ok for outcome in self.outcomes)
+
+    @property
+    def failed(self) -> tuple[StepOutcome, ...]:
+        return tuple(outcome for outcome in self.outcomes if not outcome.ok)
+
+    def __bool__(self) -> bool:
+        return self.ok
+
+    def summary(self) -> str:
+        if not self.outcomes:
+            return "No steps ran (the app never became ready)."
+        total = len(self.outcomes)
+        failed = len(self.failed)
+        if self.ok:
+            return f"All {total} steps completed in {self.elapsed_ms:.0f} ms."
+        names = ", ".join(outcome.name for outcome in self.failed)
+        return f"{failed}/{total} steps failed ({names}) after {self.elapsed_ms:.0f} ms."
+
+
+def _run_once(step: Step, ctx: Context) -> StepResult:
+    try:
+        result: Any = step.fn(ctx)
+    except Exception as exc:  # a broken step must not kill the workflow
+        log.debug("step %s raised", step.name, exc_info=True)
+        return StepResult(False, f"error: {exc}")
+    if not isinstance(result, StepResult):
+        # Callers may pass hand-written callables; fail loudly, not with an AttributeError.
+        return StepResult(False, f"error: step returned {type(result).__name__}")
+    return result
+
+
+def run_steps(
+    ctx: Context,
+    steps: Sequence[Step],
+    *,
+    log_steps: bool = True,
+) -> RunReport:
+    """Run ``steps`` in order, stopping at the first failed required step.
+
+    Optional steps that fail are reported as ``skipped`` and do not abort the
+    run, which is how a best-effort unlock step coexists with mandatory clicks.
+    """
+    started = time.perf_counter()
+    outcomes: list[StepOutcome] = []
+
     for step in steps:
-        start = time.perf_counter()
-        try:
-            res = step.fn(ctx)
-        except Exception as exc:
-            res = StepResult(False, f"error: {exc}")
-        ms = (time.perf_counter() - start) * 1000
+        step_started = time.perf_counter()
+        attempts = 0
+        result = StepResult(False, "not run")
+        while attempts <= max(0, step.retries):
+            attempts += 1
+            result = _run_once(step, ctx)
+            if result.ok or attempts > step.retries:
+                break
+            log.debug(
+                "step %s failed (attempt %d/%d): %s",
+                step.name,
+                attempts,
+                step.retries + 1,
+                result.detail,
+            )
+            if step.retry_delay:
+                time.sleep(step.retry_delay)
 
-        if res.ok:
-            status = "ok"
+        elapsed_ms = (time.perf_counter() - step_started) * 1000
+        if result.ok:
+            status: StepStatus = "ok"
         elif step.required:
-            status = "FAILED"
+            status = "failed"
         else:
             status = "skipped"
-        detail = f" — {res.detail}" if res.detail else ""
-        print(f"[{step.name}] {status} ({ms:.0f} ms){detail}")
 
-        if not res.ok and step.required:
-            return False
+        outcome = StepOutcome(step.name, status, result.detail, elapsed_ms, attempts)
+        outcomes.append(outcome)
 
-    total = (time.perf_counter() - t0) * 1000
-    print(f"All steps done in {total:.0f} ms.")
-    return True
+        if log_steps:
+            label = {"ok": "ok", "failed": "FAILED", "skipped": "skipped"}[status]
+            detail = f" — {result.detail}" if result.detail else ""
+            retries = f", {attempts} attempts" if attempts > 1 else ""
+            log.info("[%s] %s (%.0f ms%s)%s", step.name, label, elapsed_ms, retries, detail)
 
+        if status == "failed":
+            break
 
-def _coords_of(result):
-    if isinstance(result, (tuple, list)) and len(result) >= 2:
-        a, b = result[0], result[1]
-        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
-            return float(a), float(b)
-    # Any object exposing client-space center coordinates (e.g. vision.Detection).
-    if hasattr(result, "cx") and hasattr(result, "cy"):
-        a, b = result.cx, result.cy
-        if isinstance(a, (int, float)) and isinstance(b, (int, float)):
-            return float(a), float(b)
-    return None
-
-
-def wait_for_visual(
-    hwnd: int,
-    detector: Callable[[object], object],
-    timeout: float = 5.0,
-    poll: float = 0.05,
-    ensure_foreground: bool = True,
-    stable: bool = True,
-    stable_tol: float = 4.0,
-):
-    """
-    Poll the Telegram client area until `detector(client_rgb_array)` returns a
-    truthy value.
-
-    With stable=True (default), a detection must repeat on two consecutive
-    polls at nearly the same position (within stable_tol px). This avoids
-    clicking UI elements that are still mid-animation.
-    """
-    deadline = time.time() + timeout
-    prev = None
-
-    while time.time() < deadline:
-        if ensure_foreground and win32gui.GetForegroundWindow() != hwnd:
-            focus_window(hwnd)
-            time.sleep(0.05)
-
-        arr = grab_client_rgb(hwnd)
-        result = detector(arr) if arr is not None else None
-
-        if result:
-            if not stable:
-                return result
-            if prev is not None:
-                p1 = _coords_of(prev)
-                p2 = _coords_of(result)
-                if p1 is None or p2 is None:
-                    return result
-                if abs(p1[0] - p2[0]) <= stable_tol and abs(p1[1] - p2[1]) <= stable_tol:
-                    return result
-            prev = result
-        else:
-            prev = None
-
-        time.sleep(poll)
-    return None
-
-
-def click_at_client(
-    ctx: Context,
-    cx: int,
-    cy: int,
-    duration: float = 0.25,
-    settle: float = 0.12,
-) -> None:
-    """Smoothly move to client coords (cx, cy) and click; record in ctx."""
-    from .mouse import smooth_click_at
-
-    sx, sy = win32gui.ClientToScreen(ctx.hwnd, (cx, cy))
-    if win32gui.GetForegroundWindow() != ctx.hwnd:
-        focus_window(ctx.hwnd)
-        time.sleep(0.05)
-    smooth_click_at(sx, sy, duration=duration)
-    ctx.last_click = (cx, cy)
-    if settle:
-        time.sleep(settle)
-
-
-def clamp_rect(
-    rect: tuple[int, int, int, int], width: int, height: int
-) -> tuple[int, int, int, int]:
-    l, t, r, b = rect
-    return (
-        max(0, min(width, l)),
-        max(0, min(height, t)),
-        max(0, min(width, r)),
-        max(0, min(height, b)),
-    )
+    total_ms = (time.perf_counter() - started) * 1000
+    report = RunReport(tuple(outcomes), total_ms)
+    if log_steps:
+        log.info(report.summary())
+    return report

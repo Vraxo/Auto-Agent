@@ -1,13 +1,156 @@
+"""Runtime configuration.
+
+Every tunable lives in one immutable :class:`Settings` object that is built
+from environment variables, so behaviour can be changed without editing code:
+
+===========================  =======================================
+Environment variable         Meaning
+===========================  =======================================
+``TG_PASSCODE``              Telegram local passcode (default ``1212``)
+``TG_DEBUG``                 ``1`` enables debug logging + artifacts
+``TG_LAUNCH_TIMEOUT``        Seconds to wait for the app window
+``TG_STEP_TIMEOUT``          Default timeout for a visual click step
+``TG_UNLOCK_TIMEOUT``        Seconds to wait for lock screen / main UI
+``TG_MATCH_THRESHOLD``       Template match score in ``[0, 1]``
+``TG_POLL_INTERVAL``         Seconds between screenshots while waiting
+``TG_DEBUG_DIR``             Where debug artifacts are written
+===========================  =======================================
+
+Read settings through :func:`get_settings`; the CLI uses :func:`configure` to
+apply command-line overrides.
+"""
+
+from __future__ import annotations
+
 import os
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
 
-# PIN can be overridden without editing code: set TG_PASSCODE in the environment.
-PASSCODE = os.environ.get("TG_PASSCODE", "1212")
+DEFAULT_PASSCODE = "1212"
 
-DEBUG_UIA = os.environ.get("TG_DEBUG") == "1"
+_REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# Per-user Start Menu Programs folder:
-# C:\Users\<user>\AppData\Roaming\Microsoft\Windows\Start Menu\Programs
-START_MENU_PROGRAMS = os.path.join(
-    os.environ.get("APPDATA", ""),
-    "Microsoft", "Windows", "Start Menu", "Programs",
-)
+
+def _env_bool(env: Mapping[str, str], key: str, default: bool) -> bool:
+    raw = env.get(key)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_float(
+    env: Mapping[str, str],
+    key: str,
+    default: float,
+    *,
+    minimum: float | None = None,
+    maximum: float | None = None,
+) -> float:
+    raw = env.get(key)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    if minimum is not None and value < minimum:
+        return default
+    if maximum is not None and value > maximum:
+        return default
+    return value
+
+
+def _env_path(env: Mapping[str, str], key: str, default: Path) -> Path:
+    raw = env.get(key)
+    if raw is None or not raw.strip():
+        return default
+    return Path(raw).expanduser()
+
+
+def default_start_menu_programs(env: Mapping[str, str] | None = None) -> Path:
+    """Per-user Start Menu Programs folder (``%APPDATA%`` based)."""
+    env = os.environ if env is None else env
+    return Path(env.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+
+
+def all_users_start_menu_programs(env: Mapping[str, str] | None = None) -> Path:
+    """Machine-wide Start Menu Programs folder (``%ProgramData%`` based)."""
+    env = os.environ if env is None else env
+    return Path(env.get("ProgramData", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Resolved configuration for one run."""
+
+    # Secret: kept out of repr/log output on purpose.
+    passcode: str = field(default=DEFAULT_PASSCODE, repr=False)
+
+    debug: bool = False
+    debug_dir: Path = _REPO_ROOT / "debug"
+
+    launch_timeout: float = 12.0
+    step_timeout: float = 4.0
+    unlock_timeout: float = 6.0
+    unlock_timeout_after_launch: float = 6.0
+    unlock_timeout_warm: float = 2.5
+
+    match_threshold: float = 0.55
+    min_template_std: float = 3.0
+    poll_interval: float = 0.05
+    stable_tolerance: float = 4.0
+
+    start_menu_programs: Path = field(default_factory=default_start_menu_programs)
+    all_users_start_menu_programs: Path = field(default_factory=all_users_start_menu_programs)
+
+    @property
+    def using_default_passcode(self) -> bool:
+        return self.passcode == DEFAULT_PASSCODE
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
+        env = os.environ if env is None else env
+        return cls(
+            passcode=env.get("TG_PASSCODE") or DEFAULT_PASSCODE,
+            debug=_env_bool(env, "TG_DEBUG", False),
+            debug_dir=_env_path(env, "TG_DEBUG_DIR", _REPO_ROOT / "debug"),
+            launch_timeout=_env_float(env, "TG_LAUNCH_TIMEOUT", 12.0, minimum=0.1),
+            step_timeout=_env_float(env, "TG_STEP_TIMEOUT", 4.0, minimum=0.1),
+            unlock_timeout=_env_float(env, "TG_UNLOCK_TIMEOUT", 6.0, minimum=0.1),
+            match_threshold=_env_float(env, "TG_MATCH_THRESHOLD", 0.55, minimum=0.0, maximum=1.0),
+            poll_interval=_env_float(env, "TG_POLL_INTERVAL", 0.05, minimum=0.01),
+            start_menu_programs=default_start_menu_programs(env),
+            all_users_start_menu_programs=all_users_start_menu_programs(env),
+        )
+
+    def with_overrides(self, **overrides: Any) -> Settings:
+        """Return a copy with the given fields replaced (``None`` ignored)."""
+        clean = {k: v for k, v in overrides.items() if v is not None}
+        return replace(self, **clean)
+
+
+_settings: Settings = Settings.from_env()
+
+
+def get_settings() -> Settings:
+    """The settings currently in effect."""
+    return _settings
+
+
+def set_settings(settings: Settings) -> Settings:
+    """Replace the settings currently in effect."""
+    global _settings
+    _settings = settings
+    return _settings
+
+
+def configure(**overrides: Any) -> Settings:
+    """Apply overrides on top of the environment-derived settings."""
+    return set_settings(get_settings().with_overrides(**overrides))
+
+
+def reset_settings() -> Settings:
+    """Re-read environment variables (mainly useful for tests)."""
+    return set_settings(Settings.from_env())

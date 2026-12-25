@@ -1,32 +1,37 @@
-"""Top-level workflow layer: launch an app, then run a short list of actions."""
+"""Top-level workflow layer: bring an app to the foreground, then act on it."""
 
+from __future__ import annotations
+
+import logging
 import os
-import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
-import win32gui
-
+from .config import get_settings
+from .dpi import set_dpi_awareness
 from .locator import find_launcher
 from .process import get_pids, is_running
-from .runner import Context, Step, StepResult, run_steps
+from .runner import Context, RunReport, Step, StepResult, run_steps
 from .steps import ClickTarget, build_click_step
 from .windows import (
     find_window_for_pids,
     focus_window,
+    get_client_size,
     is_usable,
     reveal_window,
     wait_for_window,
     window_status,
 )
 
+log = logging.getLogger(__name__)
+
 TitleMatch = Callable[[str], bool]
 
 
 @dataclass(frozen=True)
 class AppSpec:
-    """Everything generic bootstrap needs to know about an application."""
+    """Everything the generic bootstrap needs to know about an application."""
 
     executable: str
     launcher_name: str
@@ -36,21 +41,30 @@ class AppSpec:
 
 @dataclass
 class Workflow:
+    """An app plus the steps to run once its window is ready."""
+
     app: AppSpec
     steps: list[Step] = field(default_factory=list)
-    launch_timeout: float = 12.0
+    launch_timeout: float | None = None
 
-    def run(self) -> bool:
-        ctx = ensure_app_ready(self.app, timeout=self.launch_timeout)
+    def execute(self, dry_run: bool = False) -> RunReport:
+        """Bring the app up and run every step; returns a detailed report."""
+        settings = get_settings()
+        timeout = settings.launch_timeout if self.launch_timeout is None else self.launch_timeout
+        ctx = ensure_app_ready(self.app, timeout=timeout, dry_run=dry_run)
         if ctx is None:
-            return False
+            return RunReport()
         return run_steps(ctx, self.steps)
+
+    def run(self, dry_run: bool = False) -> bool:
+        """Run the workflow and report whether it completed."""
+        return self.execute(dry_run=dry_run).ok
 
 
 def _locate_window(spec: AppSpec) -> tuple[int | None, bool]:
-    """Find the app's window. Returns (hwnd, was_hidden).
+    """Find the app's window. Returns ``(hwnd, was_hidden)``.
 
-    was_hidden is True when the window exists but is not visible, e.g. the
+    ``was_hidden`` is True when the window exists but is not visible, e.g. the
     app was minimized to the system tray.
     """
     pids = get_pids(spec.executable)
@@ -61,8 +75,35 @@ def _locate_window(spec: AppSpec) -> tuple[int | None, bool]:
     return hidden, hidden is not None
 
 
-def ensure_app_ready(spec: AppSpec, timeout: float = 12.0) -> Context | None:
-    """Focus the app's window, launching or revealing it if necessary."""
+def _start_launcher(spec: AppSpec) -> bool:
+    launcher = find_launcher(spec.launcher_name, spec.install_candidates)
+    if not launcher:
+        log.error("could not find a launcher for %s", spec.launcher_name)
+        return False
+
+    startfile = getattr(os, "startfile", None)  # Windows only
+    if startfile is None:
+        log.error("launching %s is only supported on Windows", spec.launcher_name)
+        return False
+    try:
+        startfile(launcher)
+    except OSError as exc:
+        log.error("could not start %s via %s: %s", spec.launcher_name, launcher, exc)
+        return False
+    log.info("launched %s via: %s", spec.launcher_name, launcher)
+    return True
+
+
+def ensure_app_ready(
+    spec: AppSpec, timeout: float | None = None, dry_run: bool = False
+) -> Context | None:
+    """Focus the app's window, launching or revealing it if necessary.
+
+    Returns a :class:`Context` (with ``launched`` set when this call started
+    the app) or ``None`` when the window could not be made usable.
+    """
+    set_dpi_awareness()
+    timeout = get_settings().launch_timeout if timeout is None else timeout
     launched = False
 
     if is_running(spec.executable):
@@ -71,64 +112,70 @@ def ensure_app_ready(spec: AppSpec, timeout: float = 12.0) -> Context | None:
             # No window at all: ask the app to surface one by re-running its
             # launcher. Single-instance apps (Telegram, Slack, ...) respond by
             # showing the existing window instead of starting a second copy.
-            launcher = find_launcher(spec.launcher_name, spec.install_candidates)
-            if not launcher:
-                print(f"{spec.launcher_name} is running, but no matching window was found.")
+            if not _start_launcher(spec):
+                log.error(
+                    "%s is running, but no matching window was found.",
+                    spec.launcher_name,
+                )
                 return None
-            os.startfile(launcher)
             hwnd = wait_for_window(lambda: _locate_window(spec)[0], timeout=timeout)
             if not hwnd:
-                print(f"{spec.launcher_name} is running, but no matching window was found.")
+                log.error(
+                    "%s is running, but no matching window appeared within %.0fs.",
+                    spec.launcher_name,
+                    timeout,
+                )
                 return None
         elif was_hidden:
             if reveal_window(hwnd):
-                print(f"Revealed {spec.launcher_name} window from hidden/minimized state.")
+                log.info("revealed %s window from hidden/minimized state", spec.launcher_name)
             else:
-                print(
-                    f"Could not reveal {spec.launcher_name} window "
-                    f"({window_status(hwnd)}); try restoring it manually."
+                log.error(
+                    "could not reveal %s window (%s); try restoring it manually",
+                    spec.launcher_name,
+                    window_status(hwnd),
                 )
                 return None
     else:
-        launcher = find_launcher(spec.launcher_name, spec.install_candidates)
-        if not launcher:
-            print(f"Could not find a launcher for {spec.launcher_name}.")
-            sys.exit(1)
-        os.startfile(launcher)
-        print(f"Launched {spec.launcher_name} via: {launcher}")
+        if not _start_launcher(spec):
+            return None
         launched = True
-
         hwnd = wait_for_window(lambda: _locate_window(spec)[0], timeout=timeout)
         if not hwnd:
-            print(f"Timed out waiting for the {spec.launcher_name} window to appear.")
+            log.error(
+                "timed out after %.0fs waiting for the %s window to appear",
+                timeout,
+                spec.launcher_name,
+            )
             return None
 
     if not focus_window(hwnd):
-        print(
-            f"Found {spec.launcher_name}, but could not bring it to the foreground "
-            f"({window_status(hwnd)})."
+        log.error(
+            "found %s, but could not bring it to the foreground (%s)",
+            spec.launcher_name,
+            window_status(hwnd),
         )
         return None
     if not is_usable(hwnd):
-        print(
-            f"{spec.launcher_name} window is not usable ({window_status(hwnd)})."
-        )
+        log.error("%s window is not usable (%s)", spec.launcher_name, window_status(hwnd))
         return None
 
-    _, _, cw, ch = win32gui.GetClientRect(hwnd)
-    print(f"{spec.launcher_name} window focused (client {cw}x{ch}).")
+    width, height = get_client_size(hwnd)
+    log.info("%s window focused (client %dx%d)", spec.launcher_name, width, height)
     time.sleep(0.1)
 
-    return Context(hwnd=hwnd, launched=launched)
+    return Context(hwnd=hwnd, launched=launched, dry_run=dry_run)
 
 
-def click(target: ClickTarget, required: bool = True) -> Step:
-    """A step that waits for a declarative ClickTarget, then clicks it."""
-    return Step(target.name, build_click_step(target), required=required)
+def click(target: ClickTarget, required: bool = True, retries: int = 0) -> Step:
+    """A step that waits for a declarative :class:`ClickTarget`, then clicks it."""
+    return Step(target.name, build_click_step(target), required=required, retries=retries)
 
 
 def unlock(
-    name: str, fn: Callable[[Context], StepResult], required: bool = True
+    name: str,
+    fn: Callable[[Context], StepResult],
+    required: bool = True,
 ) -> Step:
     """A step wrapping an arbitrary callable, e.g. a lock-screen unlock."""
     return Step(name, fn, required=required)
