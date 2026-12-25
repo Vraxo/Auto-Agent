@@ -1,2 +1,10 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# Normalize text files to LF in the repository, keep binaries untouched.
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.jpg binary
+
+# Windows batch/command files must keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
