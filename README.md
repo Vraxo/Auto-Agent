@@ -142,6 +142,12 @@ steps = [
 | `guard(name, predicate, message)` | fail early when a precondition is broken |
 | `press_keys(keys)` / `wait_seconds(n)` | keyboard and pauses (dry-run aware) |
 
+A step can also fail *fatally* (`StepResult(fatal=True)`), which stops the run even
+for an optional step. The unlock step uses that: if it sees neither the passcode
+screen nor the main UI within its timeout, it reports failure and the recipe stops
+rather than clicking a button on a window nobody has identified yet. The same goes
+for a wrong passcode.
+
 Screens are described, not coded: `PasscodeScreen` says what the passcode screen
 looks like (`detector`), which UI Automation controls it has (`uia_checks`), what
 "ready" looks like (`main_ui_detector`) and how to dump a UIA tree when neither
@@ -200,7 +206,8 @@ Frequent causes and fixes:
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | "neither menu button nor open drawer detected" | templates predate a Telegram redesign, or the window is too small | recapture `tg_launcher/assets/menu_button.png`, keep the window ≥ 900×700 |
-| "PIN entered but lock screen still visible" | wrong passcode | set `TG_PASSCODE` |
+| "passcode typed but the lock screen is still visible" | wrong passcode | set `TG_PASSCODE` |
+| "neither the passcode screen nor the main UI was recognized" | the window shows something the detectors do not know: an update dialog, a light theme, a redesigned layout, or a stale template | leave Telegram open and run `tg-launcher --doctor`: the *window state* line says whether the window looks like the passcode screen, the main UI, or neither; rerun with `--debug` to save the frame (`debug/*unlock-unknown.png`) and log its UIA tree, then recapture the templates or adjust `LockScreenStyle` |
 | "could not bring it to the foreground" | window is hung or on another virtual desktop | move it to the current desktop / restart Telegram |
 | clicks land a few pixels off | process not DPI aware | run `tg-launcher --doctor` and report the DPI line |
 

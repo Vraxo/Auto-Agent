@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format loosely
 follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.1]
+
+### Fixed
+
+* **An unrecognized window is no longer reported as success.** `unlock` used to
+  log `neither passcode screen nor main UI recognized` with status `ok` and let
+  the recipe click the menu button on whatever was on screen. It now fails, and
+  because the failure is fatal the run stops after the unlock step:
+  `neither the passcode screen nor the main UI was recognized in 6s — stopping
+  instead of clicking blind (run with --debug for a screenshot of the window)`.
+* **A wrong passcode stops the run too** (it is a fatal failure now), instead of
+  continuing to click through a window that is still locked.
+* `--debug` now saves a screenshot of the unrecognized window
+  (`debug/<timestamp>_unlock-unknown.png`) and logs its UI Automation tree, so the
+  next report shows what the detectors were looking at.
+
+### Added
+
+* `StepResult(fatal=True)` — a failure that aborts the workflow even for an
+  optional step, for outcomes that make the rest of the recipe meaningless.
+* `--doctor` gained a **window state** check: while Telegram is open it says
+  whether the window currently looks like the passcode screen, the main UI, or
+  neither (with the frame size and mean brightness), and saves the frame in debug
+  mode. That is the fastest way to answer "why did the unlock give up?".
+
 ## [1.2.0]
 
 A generality pass: the app-specific actions became reusable, composable pieces.

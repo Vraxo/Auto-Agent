@@ -135,10 +135,49 @@ def check_telegram() -> list[Check]:
         checks.append(
             Check("telegram window", "ok" if is_usable(hwnd) else "warn", window_status(hwnd))
         )
+        try:
+            checks.append(check_window_state(hwnd))
+        except Exception as exc:  # pragma: no cover - diagnostics only
+            checks.append(Check("window state", "warn", f"could not inspect: {exc}"))
     else:
         checks.append(Check("telegram window", "warn", "no matching window"))
     checks.append(Check("foreground window", "ok", foreground_title() or "(none)"))
     return checks
+
+
+def check_window_state(hwnd: int) -> Check:
+    """Which screen the detectors see in ``hwnd`` right now.
+
+    The unlock step is the one place that cannot fall back to anything: if it
+    reports "neither the passcode screen nor the main UI", this check says what
+    the window actually looked like.
+    """
+    from .capture import grab_client_rgb
+    from .detectors import lock_screen_in_array
+    from .telegram_steps import is_main_ui_visible
+
+    frame = grab_client_rgb(hwnd)
+    if frame is None:
+        return Check("window state", "warn", "could not capture the window (minimised?)")
+
+    height, width = frame.shape[:2]
+    if lock_screen_in_array(frame):
+        return Check("window state", "ok", f"passcode screen recognized ({width}x{height})")
+    if is_main_ui_visible(frame):
+        return Check("window state", "ok", f"main UI recognized ({width}x{height})")
+
+    brightness = float(frame.mean())
+    if brightness < 5:
+        hint = "blank frame — the window is probably minimised, hidden or occluded"
+    else:
+        hint = "--debug saves the frame; then check the templates or the theme"
+    detail = f"unrecognized window ({width}x{height}, mean brightness {brightness:.0f}) — {hint}"
+    if get_settings().debug:
+        from .debug import save_frame
+        from .runner import Context
+
+        save_frame(Context(hwnd=hwnd), "doctor-unrecognized")
+    return Check("window state", "warn", detail)
 
 
 def check_settings() -> list[Check]:

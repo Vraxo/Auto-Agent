@@ -249,3 +249,30 @@ def test_full_telegram_recipe_includes_unlock(desktop, automation, monkeypatch) 
         "chevron",
         "first_account",
     ]
+
+
+def test_unrecognized_window_stops_the_recipe(desktop, automation, monkeypatch) -> None:
+    """Neither screen recognized: stop instead of clicking blind.
+
+    This is the "an update dialog / a login screen we do not know" case. The
+    unlock step used to report success here and the recipe went on to click the
+    menu button on whatever happened to be on screen.
+    """
+    configure(step_timeout=1.0, launch_timeout=1.0, poll_interval=0.01, unlock_timeout_warm=0.05)
+
+    workflow_module = importlib.import_module("tg_launcher.workflow")
+    capture = importlib.import_module("tg_launcher.capture")
+    monkeypatch.setattr(workflow_module, "is_running", lambda executable: True)
+    monkeypatch.setattr(workflow_module, "get_pids", lambda executable, **kwargs: {desktop.pid})
+    # A dark window that is neither the passcode screen nor the chat list.
+    monkeypatch.setattr(capture, "grab_client_rgb", lambda hwnd, **kwargs: blank((12, 12, 12)))
+
+    telegram = importlib.import_module("tg_launcher.telegram")
+    report = telegram.build_workflow().execute()
+
+    assert report.ok is False
+    assert [outcome.name for outcome in report.outcomes] == ["unlock"]
+    assert report.outcomes[0].status == "failed"
+    assert "stopping" in report.outcomes[0].detail
+    assert automation.sent_keys == []  # nothing typed into an unknown window
+    assert desktop.clicks == []  # and nothing clicked

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 __all__ = ["__version__", "launch_telegram", "launch_telegram_report"]
 
