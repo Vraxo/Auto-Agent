@@ -139,7 +139,11 @@ def test_health_checks_render_and_map_to_exit_codes() -> None:
     assert doctor.exit_code([doctor.Check("x", "error", "")]) == 1
 
 
-def test_run_checks_covers_settings_recipes_and_templates() -> None:
+def test_run_checks_covers_settings_recipes_and_templates(monkeypatch) -> None:
+    # The aggregator is what is under test; probing the real machine is not.
+    monkeypatch.setattr(doctor, "check_telegram", list)
+    monkeypatch.setattr(doctor, "check_dpi", lambda: doctor.Check("dpi awareness", "ok", "stubbed"))
+
     names = {check.name for check in doctor.run_checks()}
     assert {"settings", "recipes", "templates", "passcode"} <= names
 
