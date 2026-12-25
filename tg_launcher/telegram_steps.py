@@ -7,6 +7,8 @@ touches the operating system, so it is importable and testable anywhere.
 
 from __future__ import annotations
 
+import logging
+import time
 from pathlib import Path
 
 from .detectors import find_account_rows
@@ -21,6 +23,8 @@ from .steps import (
     max_size_rect,
 )
 from .vision import TemplateMatcher, TemplateSpec
+
+log = logging.getLogger(__name__)
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 MATCHER = TemplateMatcher(ASSETS_DIR)
@@ -41,7 +45,8 @@ CHEVRON_UP = TemplateSpec("chevron_button.png", flip_y=True, state="open")
 MENU_REGION = max_size_rect(_MENU_MAX_W, _MENU_MAX_H)
 DRAWER_REGION = fixed_rect(0, 0, _DRAWER_SEARCH_W, _DRAWER_SEARCH_H)
 CHEVRON_ANCHOR_REGION = anchored_rect(-140, -140, 500, 500)
-ACCOUNT_ANCHOR_REGION = anchored_rect(-450, -12, 260, 380)
+#: Below the chevron glyph, so the panel header cannot pose as a row.
+ACCOUNT_ANCHOR_REGION = anchored_rect(-450, 22, 260, 380)
 
 REQUIRED_TEMPLATES = (MENU_BUTTON.name, CHEVRON.name)
 
@@ -109,6 +114,31 @@ CHEVRON_TARGET = ClickTarget(
 )
 
 
+def _dump_account_rows(roi, rows: list[tuple[int, int]]) -> None:
+    """With ``--debug``, keep the ROI with the detected rows numbered on it."""
+    from .config import get_settings
+
+    if not get_settings().debug:
+        return
+    try:
+        from PIL import Image, ImageDraw
+
+        from .debug import debug_dir
+    except Exception:  # diagnostics must never break a run
+        return
+    try:
+        image = Image.fromarray(roi)
+        draw = ImageDraw.Draw(image)
+        for number, (x, y) in enumerate(rows, start=1):
+            draw.ellipse((x - 7, y - 7, x + 7, y + 7), outline=(255, 0, 0), width=2)
+            draw.text((x + 10, y - 6), str(number), fill=(255, 0, 0))
+        path = debug_dir() / f"{time.strftime('%Y%m%d-%H%M%S')}_account_rows.png"
+        image.save(path)
+        log.info("saved account rows: %s (%d row(s))", path, len(rows))
+    except Exception as exc:  # pragma: no cover - diagnostics only
+        log.warning("could not save account rows: %s", exc)
+
+
 class AccountPicker:
     """Detector that clicks one account row and remembers how many it saw.
 
@@ -127,6 +157,8 @@ class AccountPicker:
     def __call__(self, roi) -> tuple[int, int] | None:
         rows = find_account_rows(roi)
         self.rows = len(rows)
+        log.debug("account rows (x,y): %s", rows)
+        _dump_account_rows(roi, rows)
         if self.index > len(rows):
             return None
         return rows[self.index - 1]

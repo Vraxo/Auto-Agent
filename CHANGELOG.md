@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format loosely
 follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.1]
+
+### Fixed
+
+* **Still one account off: the middle account was opened.** The row finder made
+  two more mistakes, both of which silently removed the *first* row from the
+  candidate list:
+  1. it looked for a "subtle full-width band" to find the divider under the panel
+     header — which is exactly what Telegram's highlight around the **currently
+     active account** looks like, so the active row was taken for the header and
+     everything down to it was skipped;
+  2. it merged neighbouring bands when the background between them was smaller
+     than a generous tolerance, so two accounts could become one row whose centre
+     lands on the second account.
+  The divider heuristic is gone. Rows are bands separated by background inside the
+  avatar strip, and a band counts as a row only when it holds a **wide, mostly
+  filled block** — an avatar, or the selected row's highlight. Two accounts can no
+  longer merge, and a highlighted first row is just the first row.
+* The account region now starts *below* the chevron glyph (22 px under the click
+  point) instead of above it, so the panel header can never pose as a row.
+
+### Added
+
+* `--debug` writes `debug/<timestamp>_account_rows.png`: the account region with
+  every detected row numbered, so it is obvious at a glance whether row 1 was
+  found. The coordinates are also logged at debug level.
+
 ## [1.3.0]
 
 ### Fixed

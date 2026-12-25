@@ -152,6 +152,63 @@ def test_find_account_rows_keeps_a_row_with_a_photo_avatar() -> None:
     assert 30 <= rows[0][0] <= 100
 
 
+def selected_row_panel() -> np.ndarray:
+    """A switcher whose *first* row is the active account.
+
+    Telegram fills the active row with a full-width, low-contrast highlight — and
+    the old divider heuristic took exactly that for the header divider, threw the
+    row away and made the second account "the first row".
+    """
+    panel = multi_account_panel([(200, 60, 60), (60, 160, 60), (60, 60, 200)])
+    panel[80:150, :] = 230  # subtle full-width highlight, avatar and text on top
+    panel[80:150, 30:100] = (200, 60, 60)
+    panel[95:105, 130:300] = 60
+    panel[120:130, 130:260] = 90
+    return panel
+
+
+def test_find_account_rows_keeps_the_selected_first_row() -> None:
+    """Regression: the active row was mistaken for the header divider."""
+    rows = find_account_rows(selected_row_panel())
+
+    assert len(rows) == 3
+    assert rows[0][1] == pytest.approx(115, abs=8)  # the first row, not the second
+    assert rows[1][1] == pytest.approx(215, abs=8)
+    assert rows[2][1] == pytest.approx(315, abs=8)
+
+
+def test_find_account_rows_keeps_a_selected_row_with_a_photo_avatar() -> None:
+    panel = selected_row_panel()
+    panel[80:150, 30:100] = photo_avatar()
+
+    rows = find_account_rows(panel)
+
+    assert len(rows) == 3
+    assert rows[0][1] == pytest.approx(115, abs=8)
+
+
+def test_find_account_rows_ignores_the_header() -> None:
+    panel = multi_account_panel([(200, 60, 60), (60, 160, 60)])
+    panel[20:34, 20:34] = 60  # chevron glyph
+    panel[22:32, 380:430] = 60  # "Edit" label, right of the strip
+    panel[40, :] = 240  # the real divider
+
+    rows = find_account_rows(panel)
+    assert len(rows) == 2
+    assert rows[0][1] == pytest.approx(115, abs=2)
+    assert rows[1][1] == pytest.approx(215, abs=2)
+
+
+def test_find_account_rows_ignores_a_narrow_add_account_icon() -> None:
+    panel = multi_account_panel([(200, 60, 60), (60, 160, 60)])
+    panel[296:316, 30:50] = 60  # a 20 px "add account" glyph, thinner than an avatar
+    panel[300:310, 70:200] = 60  # ...and its label
+
+    rows = find_account_rows(panel)
+    assert len(rows) == 2
+    assert [round(y) for _x, y in rows] == [pytest.approx(115, abs=2), pytest.approx(215, abs=2)]
+
+
 def test_find_account_rows_needs_content_in_the_left_strip() -> None:
     panel = np.full((350, 450, 3), 255, dtype=np.uint8)
     panel[100:170, 320:390] = (200, 60, 60)  # nothing where avatars live
@@ -205,3 +262,23 @@ def test_accent_mask_uses_the_style() -> None:
     assert accent_mask(frame).any()
     # Demand an impossible blue channel and nothing matches.
     assert not accent_mask(frame, LockScreenStyle(accent_b_min=255)).any()
+
+
+def test_find_account_rows_ignores_a_header_glyph_that_is_not_avatar_wide() -> None:
+    """A small header glyph is not a row; the region starts below the chevron."""
+    panel = np.full((400, 450, 3), 255, dtype=np.uint8)
+    panel[30:60, 20:40] = 60  # a 20 px header glyph, narrower than an avatar
+    panel[58, :] = 240  # divider under the header
+    for top in (120, 210, 300):
+        panel[top : top + 70, 30:100] = (200, 60, 60)
+        panel[top + 15 : top + 25, 130:300] = 60
+        panel[top + 40 : top + 50, 130:260] = 90
+
+    rows = find_account_rows(panel)
+
+    assert len(rows) == 3
+    assert [round(y) for _x, y in rows] == [
+        pytest.approx(154, abs=2),
+        pytest.approx(244, abs=2),
+        pytest.approx(334, abs=2),
+    ]

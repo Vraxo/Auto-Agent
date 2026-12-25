@@ -177,13 +177,15 @@ whole orchestration can be exercised on Linux (see *Testing*).
 
 ### Detection notes
 
-Account rows are found as *bands* of foreground separated by the panel background
-within the left strip of the switcher, so a row counts as a row whether its
-avatar is a solid colour, a photo or something very close to the panel colour —
-the name and phone are in the same band. The click point is the avatar's centre
-(or the name, if the avatar does not stand out). Rows are numbered from the top,
-which is what `--account` refers to; asking for a row that is not there fails the
-step instead of clicking a neighbour.
+Account rows are found as *bands* separated by the panel background inside the
+switcher's left strip, and a band counts as a row only when it holds a **wide,
+mostly filled block**: an avatar, or the highlight around the account you are
+currently in. That is what keeps a photo avatar, a light avatar and the selected
+row from shifting the list — and it is why the header (a small glyph, an "Edit"
+label) is not a row. The region starts below the chevron. Rows are numbered from
+the top, which is what `--account` refers to; asking for a row that is not there
+fails the step instead of clicking a neighbour. Anything below the accounts (such
+as an "Add account" row) may still count as a row, but never before them.
 
 
 * **Scale tolerance** — templates are matched at 12 scales from 0.5× to 2×, so a
@@ -218,7 +220,7 @@ Frequent causes and fixes:
 |---|---|---|
 | "neither menu button nor open drawer detected" | templates predate a Telegram redesign, or the window is too small | recapture `tg_launcher/assets/menu_button.png`, keep the window ≥ 900×700 |
 | "passcode typed but the lock screen is still visible" | wrong passcode | set `TG_PASSCODE` |
-| the wrong account opens | the account list is read top to bottom; the click lands on the row, not on a stored "account 1" | pick the row explicitly with `--account N` (the step log says `clicked account 1 of 3 at (x,y)`), and use `--debug` to keep the ROI it looked at (`*account_roi*.png`) |
+| the wrong account opens | the account list is read top to bottom; the click lands on the row, not on a stored "account 1" | pick the row explicitly with `--account N` (the step log says `clicked account 1 of 3 at (x,y)`). With `--debug` you also get `debug/*_account_rows.png` — the region with every detected row numbered — and `*account_roi*.png` when the step fails |
 | "neither the passcode screen nor the main UI was recognized" | the window shows something the detectors do not know: an update dialog, a light theme, a redesigned layout, or a stale template | leave Telegram open and run `tg-launcher --doctor`: the *window state* line says whether the window looks like the passcode screen, the main UI, or neither; rerun with `--debug` to save the frame (`debug/*unlock-unknown.png`) and log its UIA tree, then recapture the templates or adjust `LockScreenStyle` |
 | "could not bring it to the foreground" | window is hung or on another virtual desktop | move it to the current desktop / restart Telegram |
 | clicks land a few pixels off | process not DPI aware | run `tg-launcher --doctor` and report the DPI line |
