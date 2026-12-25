@@ -67,8 +67,8 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "Environment: TG_PASSCODE, TG_DEBUG, TG_LAUNCH_TIMEOUT, TG_STEP_TIMEOUT, "
-            "TG_UNLOCK_TIMEOUT, TG_ACCOUNT, TG_MATCH_THRESHOLD, TG_POLL_INTERVAL, "
-            "TG_DEBUG_DIR."
+            "TG_UNLOCK_TIMEOUT, TG_ACCOUNT, TG_CLICK_DURATION, TG_CLICK_SETTLE, "
+            "TG_MATCH_THRESHOLD, TG_POLL_INTERVAL, TG_DEBUG_DIR."
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -115,6 +115,18 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         metavar="N",
         help="which account row to open, counting from the top (default: 1)",
+    )
+    parser.add_argument(
+        "--click-duration",
+        type=float,
+        metavar="SECONDS",
+        help="glide the cursor for this long before each click (default: 0, a jump)",
+    )
+    parser.add_argument(
+        "--click-settle",
+        type=float,
+        metavar="SECONDS",
+        help="pause after each click (default: 0)",
     )
     parser.add_argument(
         "--launch-timeout",
@@ -183,6 +195,10 @@ def _apply_overrides(args: argparse.Namespace) -> None:
         )
     if args.account is not None:
         overrides["account_index"] = max(1, args.account)
+    if args.click_duration is not None:
+        overrides["click_duration"] = max(0.0, args.click_duration)
+    if args.click_settle is not None:
+        overrides["click_settle"] = max(0.0, args.click_settle)
     if args.launch_timeout is not None:
         overrides["launch_timeout"] = max(0.1, args.launch_timeout)
     if args.step_timeout is not None:

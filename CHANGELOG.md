@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format loosely
 follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.0]
+
+### Changed
+
+* **Clicks are instant.** `smooth_move` interpolated 8–60 cursor positions with a
+  sleep between each (0.2–0.25 s per click) and every click was followed by a
+  0.12–0.22 s settle — around 1.5 s of pure waiting in the four-step recipe.
+  `duration=0` is now the default and `SetCursorPos` puts the cursor on the target
+  in one step, so a click costs only the 0.02 s the app needs to accept the press.
+  Per-target timings no longer override the setting.
+
+### Added
+
+* `TG_CLICK_DURATION` / `TG_CLICK_SETTLE` and `--click-duration` /
+  `--click-settle`: set either to bring the glide back for a target that prefers
+  the approach. The visual stability gate (two agreeing frames before acting)
+  keeps protecting against mid-animation clicks either way.
+* `--doctor` reports the click timing with the other settings.
+
 ## [1.3.1]
 
 ### Fixed

@@ -93,8 +93,6 @@ MENU_TARGET = ClickTarget(
     ),
     timeout=None,
     timeout_multiplier=1.25,  # the menu glyph can take a moment after launch
-    click_duration=0.25,
-    settle=0.22,
     skip_states=frozenset({"open"}),
     skip_label="menu already open",
     fail_message="neither menu button nor open drawer detected",
@@ -104,8 +102,6 @@ CHEVRON_TARGET = ClickTarget(
     name="chevron",
     probes=(look(CHEVRON_ANCHOR_REGION, CHEVRON, CHEVRON_UP, matcher=MATCHER),),
     timeout=None,
-    click_duration=0.2,
-    settle=0.18,
     needs_anchor=True,
     anchor_error="no anchor from previous click",
     skip_states=frozenset({"open"}),
@@ -177,8 +173,6 @@ def account_target(index: int = 1) -> ClickTarget:
         name="first_account" if index == 1 else f"account_{index}",
         probes=(detect(ACCOUNT_ANCHOR_REGION, picker, min_w=120, min_h=60),),
         timeout=None,
-        click_duration=0.25,
-        settle=0.12,
         needs_anchor=True,
         anchor_error="no anchor from chevron click",
         fail_message=(

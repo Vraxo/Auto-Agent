@@ -91,3 +91,19 @@ def test_account_index_from_the_environment() -> None:
     # Nonsense or out-of-range values fall back to the first account.
     for raw in ("0", "-2", "two", "", "1000"):
         assert Settings.from_env({"TG_ACCOUNT": raw}).account_index == 1
+
+
+def test_clicks_are_instant_by_default() -> None:
+    settings = Settings.from_env({})
+    assert settings.click_duration == 0.0
+    assert settings.click_settle == 0.0
+
+
+def test_click_timing_from_the_environment() -> None:
+    settings = Settings.from_env({"TG_CLICK_DURATION": "0.25", "TG_CLICK_SETTLE": "0.1"})
+    assert settings.click_duration == pytest.approx(0.25)
+    assert settings.click_settle == pytest.approx(0.1)
+
+    # Nonsense and negative values fall back to instant.
+    for raw in ("-1", "fast", "", "99"):
+        assert Settings.from_env({"TG_CLICK_DURATION": raw}).click_duration == 0.0

@@ -61,6 +61,8 @@ tg-launcher -v --debug                # verbose logs + screenshots of failed mat
 | `--debug` | debug logging **and** PNGs of frames that failed to match |
 | `-v/--verbose`, `-q/--quiet` | log level |
 | `--account N` | which account row to open, counting from the top (default `1`) |
+| `--click-duration SECONDS` | glide the cursor for this long before each click (default `0`: a jump) |
+| `--click-settle SECONDS` | pause after each click (default `0`) |
 | `--passcode PIN` | Telegram passcode (prefer `TG_PASSCODE`; the flag is visible in the process list) |
 | `--launch-timeout`, `--step-timeout`, `--unlock-timeout` | per-phase timeouts in seconds |
 | `--debug-dir PATH` | where debug artifacts go (default `./debug`) |
@@ -80,6 +82,8 @@ Everything is environment-driven, so nothing has to be edited in source:
 | `TG_STEP_TIMEOUT` | `4` | default timeout for a visual click step |
 | `TG_UNLOCK_TIMEOUT` | `6` | seconds to wait for lock screen / main UI |
 | `TG_ACCOUNT` | `1` | which account row to open, counting from the top |
+| `TG_CLICK_DURATION` | `0` | cursor glide per click in seconds; `0` jumps straight there |
+| `TG_CLICK_SETTLE` | `0` | pause after each click in seconds |
 | `TG_MATCH_THRESHOLD` | `0.55` | template score in `[0, 1]` |
 | `TG_POLL_INTERVAL` | `0.05` | seconds between screenshots while waiting |
 | `TG_DEBUG_DIR` | `./debug` | where debug artifacts are written |
@@ -106,7 +110,8 @@ MENU_TARGET = ClickTarget(
 The runner then, for every step: waits for the window to be in the foreground →
 captures the client area → matches templates at 12 scales → requires the detection
 to repeat on two consecutive frames (so animated UI is never clicked mid-flight) →
-glides the cursor and clicks → records the click as the anchor for anchored probes.
+puts the cursor on it and clicks (one jump, no animation) → records the click as
+the anchor for anchored probes.
 
 ### Composing actions
 
@@ -174,6 +179,17 @@ changes to itself.
 
 Windows-only imports are lazy or confined to the I/O layer, which is why the
 whole orchestration can be exercised on Linux (see *Testing*).
+
+### Clicks are instant
+
+The cursor is put on the target and clicked in one step, so a click costs the
+0.02 s the app needs to accept the button press and nothing more. Earlier versions
+*glided* the cursor (an eased 8–60 position animation, 0.2–0.25 s per click, plus a
+0.12–0.22 s settle) because a teleport was thought to be a bot signal and caused
+misfires during development. If a target ever stops responding to an instant
+click, the glide is one flag away — `--click-duration 0.25 --click-settle 0.12` —
+and the visual stability gate (two agreeing frames before acting) still protects
+against clicking mid-animation either way.
 
 ### Detection notes
 

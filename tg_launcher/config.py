@@ -12,6 +12,8 @@ Environment variable         Meaning
 ``TG_STEP_TIMEOUT``          Default timeout for a visual click step
 ``TG_UNLOCK_TIMEOUT``        Seconds to wait for lock screen / main UI
 ``TG_ACCOUNT``               Which account row to open (1 = first, default)
+``TG_CLICK_DURATION``        Glide time per click in seconds (default 0 = jump)
+``TG_CLICK_SETTLE``          Pause after a click in seconds (default 0)
 ``TG_MATCH_THRESHOLD``       Template match score in ``[0, 1]``
 ``TG_POLL_INTERVAL``         Seconds between screenshots while waiting
 ``TG_DEBUG_DIR``             Where debug artifacts are written
@@ -123,6 +125,11 @@ class Settings:
     #: Which account row to open, counting from the top (1 = first).
     account_index: int = 1
 
+    #: Cursor glide per click, in seconds; 0 jumps straight to the target.
+    click_duration: float = 0.0
+    #: Pause after a click, in seconds (the next step waits for its own target).
+    click_settle: float = 0.0
+
     match_threshold: float = 0.55
     min_template_std: float = 3.0
     poll_interval: float = 0.05
@@ -146,6 +153,8 @@ class Settings:
             step_timeout=_env_float(env, "TG_STEP_TIMEOUT", 4.0, minimum=0.1),
             unlock_timeout=_env_float(env, "TG_UNLOCK_TIMEOUT", 6.0, minimum=0.1),
             account_index=_env_int(env, "TG_ACCOUNT", 1, minimum=1, maximum=99),
+            click_duration=_env_float(env, "TG_CLICK_DURATION", 0.0, minimum=0.0, maximum=5.0),
+            click_settle=_env_float(env, "TG_CLICK_SETTLE", 0.0, minimum=0.0, maximum=5.0),
             match_threshold=_env_float(env, "TG_MATCH_THRESHOLD", 0.55, minimum=0.0, maximum=1.0),
             poll_interval=_env_float(env, "TG_POLL_INTERVAL", 0.05, minimum=0.01),
             start_menu_programs=default_start_menu_programs(env),
