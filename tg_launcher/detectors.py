@@ -7,6 +7,8 @@ reuse outside Windows. OS interaction lives in ``capture``/``lockscreen``.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import cv2
 import numpy as np
 
@@ -14,34 +16,63 @@ from .geometry import aspect_ratio, col_extent, fill_ratio, row_bands
 
 # -- lock screen -----------------------------------------------------------
 
-#: The lock screen is dominated by this accent colour (Telegram blue).
-_MIN_ACCENT_PIXELS = 1200
-_MIN_BAND_PIXELS = 80
-_MIN_BUTTON_HEIGHT = 18
-_MIN_BUTTON_WIDTH = 100
-_MIN_BUTTON_ASPECT = 2.5
-_MAX_BUTTON_ASPECT = 12.0
-_MIN_BUTTON_FILL = 0.55
-_MAX_NEIGHBOUR_BRIGHTNESS = 110.0
-_UNDERLINE_SEARCH_UP = 320
-_LINK_SEARCH_DOWN = 220
-_MIN_LINK_PIXELS = 30
+
+@dataclass(frozen=True)
+class LockScreenStyle:
+    """What a passcode screen looks like.
+
+    The defaults describe a dark screen with a saturated accent "Submit" button,
+    a thin accent underline above it and an accent link below it — Telegram's
+    layout. Override the fields (or the accent colour test) to reuse the
+    detector for another app or theme.
+    """
+
+    # Accent colour test: b > accent_b_min, b-r > accent_b_minus_r,
+    # b-g > accent_b_minus_g, r > accent_r_min, g > accent_g_min.
+    accent_b_min: int = 170
+    accent_b_minus_r: int = 20
+    accent_b_minus_g: int = 15
+    accent_r_min: int = 30
+    accent_g_min: int = 30
+
+    min_accent_pixels: int = 1200
+    min_band_pixels: int = 80
+    min_button_height: int = 18
+    min_button_width: int = 100
+    min_button_aspect: float = 2.5
+    max_button_aspect: float = 12.0
+    min_button_fill: float = 0.55
+    max_neighbour_brightness: float = 110.0
+    underline_search_up: int = 320
+    link_search_down: int = 220
+    min_link_pixels: int = 30
 
 
-def accent_mask(arr: np.ndarray) -> np.ndarray:
-    """Boolean mask of Telegram's saturated blue accent pixels."""
+DEFAULT_LOCK_SCREEN_STYLE = LockScreenStyle()
+
+
+def accent_mask(arr: np.ndarray, style: LockScreenStyle = DEFAULT_LOCK_SCREEN_STYLE) -> np.ndarray:
+    """Boolean mask of accent-coloured pixels."""
     a = arr.astype(np.int16)
     r, g, b = a[..., 0], a[..., 1], a[..., 2]
-    return (b > 170) & ((b - r) > 20) & ((b - g) > 15) & (r > 30) & (g > 30)
+    return (
+        (b > style.accent_b_min)
+        & ((b - r) > style.accent_b_minus_r)
+        & ((b - g) > style.accent_b_minus_g)
+        & (r > style.accent_r_min)
+        & (g > style.accent_g_min)
+    )
 
 
-def lock_screen_in_array(arr: np.ndarray) -> bool:
-    """Visually detect the passcode screen.
+def lock_screen_in_array(
+    arr: np.ndarray, style: LockScreenStyle = DEFAULT_LOCK_SCREEN_STYLE
+) -> bool:
+    """Detect an accent-button passcode screen.
 
     The screen shows a large solid accent-colored rounded button ("Submit"),
-    with the thin accent input underline above it and the "Log out" link below
-    it, on the dark lock-screen background. Requiring all three keeps the
-    detector from firing on the ordinary chat list, which also contains accent
+    with the thin accent underline of the passcode field above it and a link
+    ("Log out") below it, on a dark background. Requiring all three keeps the
+    detector from firing on ordinary app content, which also contains accent
     rectangles.
     """
     if arr.ndim != 3 or arr.shape[2] < 3:
@@ -50,13 +81,13 @@ def lock_screen_in_array(arr: np.ndarray) -> bool:
     if w < 150 or h < 150:
         return False
 
-    accent = accent_mask(arr)
-    if int(accent.sum()) < _MIN_ACCENT_PIXELS:
+    accent = accent_mask(arr, style)
+    if int(accent.sum()) < style.min_accent_pixels:
         return False
 
-    for y0, y1 in row_bands(accent, min_pixels=_MIN_BAND_PIXELS):
+    for y0, y1 in row_bands(accent, min_pixels=style.min_band_pixels):
         band_h = y1 - y0 + 1
-        if band_h < _MIN_BUTTON_HEIGHT:
+        if band_h < style.min_button_height:
             continue
 
         extent = col_extent(accent, y0, y1)
@@ -64,26 +95,26 @@ def lock_screen_in_array(arr: np.ndarray) -> bool:
             continue
         x0, x1 = extent
         band_w = x1 - x0 + 1
-        if band_w < _MIN_BUTTON_WIDTH:
+        if band_w < style.min_button_width:
             continue
-        if not (_MIN_BUTTON_ASPECT <= aspect_ratio(band_w, band_h) <= _MAX_BUTTON_ASPECT):
+        if not (style.min_button_aspect <= aspect_ratio(band_w, band_h) <= style.max_button_aspect):
             continue
-        if fill_ratio(accent, y0, y1, x0, x1) < _MIN_BUTTON_FILL:
+        if fill_ratio(accent, y0, y1, x0, x1) < style.min_button_fill:
             continue
 
         # The button sits on the dark background: bright pixels beside it mean
-        # we are looking at a bright theme, not the lock screen.
+        # we are looking at a bright theme, not the passcode screen.
         if x0 >= 45:
             side = arr[y0 : y1 + 1, x0 - 40 : x0 - 5]
         elif x1 <= w - 45:
             side = arr[y0 : y1 + 1, x1 + 5 : x1 + 40]
         else:
             side = None
-        if side is not None and side.size and float(side.mean()) > _MAX_NEIGHBOUR_BRIGHTNESS:
+        if side is not None and side.size and float(side.mean()) > style.max_neighbour_brightness:
             continue
 
         # Thin accent underline of the passcode field, above the button.
-        up0 = max(0, y0 - _UNDERLINE_SEARCH_UP)
+        up0 = max(0, y0 - style.underline_search_up)
         up1 = max(0, y0 - 5)
         if up1 <= up0:
             continue
@@ -91,10 +122,10 @@ def lock_screen_in_array(arr: np.ndarray) -> bool:
         if not np.any((upper_rows >= 0.4 * band_w) & (upper_rows <= 1.4 * band_w)):
             continue
 
-        # "Log out" link below the button.
+        # Accent link below the button.
         down0 = min(h, y1 + 5)
-        down1 = min(h, y1 + _LINK_SEARCH_DOWN)
-        if down1 <= down0 or int(accent[down0:down1, :].sum()) < _MIN_LINK_PIXELS:
+        down1 = min(h, y1 + style.link_search_down)
+        if down1 <= down0 or int(accent[down0:down1, :].sum()) < style.min_link_pixels:
             continue
 
         return True
@@ -189,4 +220,10 @@ def find_first_account_in_roi(
     return round(cx), round(cy)
 
 
-__all__ = ["accent_mask", "find_first_account_in_roi", "lock_screen_in_array"]
+__all__ = [
+    "DEFAULT_LOCK_SCREEN_STYLE",
+    "LockScreenStyle",
+    "accent_mask",
+    "find_first_account_in_roi",
+    "lock_screen_in_array",
+]

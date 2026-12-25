@@ -92,6 +92,25 @@ def wait_for_visual(
     return None
 
 
+def type_text(ctx: Any, text: str, interval: float = 0.01) -> None:
+    """Focus the window and type ``text`` into it.
+
+    ``text`` uses uiautomation's syntax, so ``"{Enter}"`` presses Enter and
+    ``"^a"`` is Ctrl+A. In dry-run mode nothing is typed.
+    """
+    if getattr(ctx, "dry_run", False):
+        log.info("dry-run: would type %r", text)
+        return
+
+    import uiautomation as auto
+
+    from .windows import focus_window, is_foreground
+
+    if not is_foreground(ctx.hwnd) and not focus_window(ctx.hwnd):
+        raise RuntimeError("could not focus the window to type into")
+    auto.SendKeys(text, interval=interval)
+
+
 def click_at_client(
     ctx: Any,
     cx: int,

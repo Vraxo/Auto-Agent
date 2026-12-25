@@ -3,7 +3,18 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from tg_launcher.geometry import aspect_ratio, clamp_rect, col_extent, fill_ratio, row_bands
+from tg_launcher.geometry import (
+    aspect_ratio,
+    clamp_rect,
+    col_extent,
+    expand_rect,
+    fill_ratio,
+    intersect_rect,
+    rect_size,
+    row_bands,
+    translate_rect,
+    union_rect,
+)
 
 
 def _mask(rows: list[bool], width: int = 4) -> np.ndarray:
@@ -56,3 +67,27 @@ def test_clamp_rect() -> None:
     assert clamp_rect((10, 10, 500, 500), 100, 80) == (10, 10, 100, 80)
     assert clamp_rect((10, 10, 20, 20), 100, 100) == (10, 10, 20, 20)
     assert clamp_rect((0, 0, 0, 0), 0, 0) == (0, 0, 0, 0)
+
+
+def test_union_rect() -> None:
+    assert union_rect((0, 0, 10, 10), (20, 5, 30, 15)) == (0, 0, 30, 15)
+    assert union_rect((5, 5, 6, 6)) == (5, 5, 6, 6)
+    assert union_rect() == (0, 0, 0, 0)
+
+
+def test_intersect_rect() -> None:
+    assert intersect_rect((0, 0, 10, 10), (5, 5, 20, 20)) == (5, 5, 10, 10)
+    assert intersect_rect((0, 0, 4, 4), (10, 10, 20, 20)) is None
+    assert intersect_rect((0, 0, 4, 4), (4, 4, 8, 8)) == (4, 4, 4, 4)
+
+
+def test_expand_and_translate_rect() -> None:
+    assert expand_rect((10, 10, 20, 20), 2) == (8, 8, 22, 22)
+    assert expand_rect((10, 10, 20, 20), 2, 5) == (8, 5, 22, 25)
+    assert expand_rect((10, 10, 20, 20), -2) == (12, 12, 18, 18)
+    assert translate_rect((10, 10, 20, 20), -5, 3) == (5, 13, 15, 23)
+
+
+def test_rect_size() -> None:
+    assert rect_size((0, 0, 10, 4)) == (10, 4)
+    assert rect_size((7, 7, 7, 7)) == (0, 0)

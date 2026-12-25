@@ -3,7 +3,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from tg_launcher.detectors import accent_mask, find_first_account_in_roi, lock_screen_in_array
+from tg_launcher.detectors import (
+    DEFAULT_LOCK_SCREEN_STYLE,
+    LockScreenStyle,
+    accent_mask,
+    find_first_account_in_roi,
+    lock_screen_in_array,
+)
 
 ACCENT = (80, 160, 245)  # Telegram blue: b>170, b-r>20, b-g>15, r/g>30
 
@@ -99,3 +105,30 @@ def test_find_first_account_ignores_right_side_blobs() -> None:
 def test_find_first_account_rejects_small_or_empty_roi() -> None:
     assert find_first_account_in_roi(np.full((30, 60, 3), 255, dtype=np.uint8)) is None
     assert find_first_account_in_roi(np.full((350, 450, 3), 255, dtype=np.uint8)) is None
+
+
+def test_lock_screen_style_defaults() -> None:
+    assert LockScreenStyle() == DEFAULT_LOCK_SCREEN_STYLE
+    assert DEFAULT_LOCK_SCREEN_STYLE.min_accent_pixels == 1200
+
+
+def test_lock_screen_style_is_overridable() -> None:
+    frame = lock_screen()
+    assert lock_screen_in_array(frame) is True
+
+    # Impossible requirements reject an otherwise valid screen.
+    assert lock_screen_in_array(frame, LockScreenStyle(min_accent_pixels=10**6)) is False
+    assert lock_screen_in_array(frame, LockScreenStyle(min_button_width=10**4)) is False
+
+    # A relaxed style accepts a screen without the "Log out" link.
+    no_link = lock_screen(link=False)
+    assert lock_screen_in_array(no_link) is False
+    assert lock_screen_in_array(no_link, LockScreenStyle(min_link_pixels=0)) is True
+
+
+def test_accent_mask_uses_the_style() -> None:
+    frame = np.zeros((10, 10, 3), dtype=np.uint8)
+    frame[0:5] = ACCENT
+    assert accent_mask(frame).any()
+    # Demand an impossible blue channel and nothing matches.
+    assert not accent_mask(frame, LockScreenStyle(accent_b_min=255)).any()

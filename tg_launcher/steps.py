@@ -22,8 +22,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .config import get_settings
-from .geometry import Rect, clamp_rect
-from .interaction import click_at_client, wait_for_visual
+from .geometry import Rect, clamp_rect, union_rect
+from .interaction import click_at_client, type_text, wait_for_visual
 from .runner import Context, StepResult
 from .vision import Detection, TemplateMatcher, TemplateSpec
 
@@ -34,6 +34,8 @@ log = logging.getLogger(__name__)
 RegionFn = Callable[[int, int, "tuple[int, int] | None"], Rect]
 DetectorFn = Callable[[np.ndarray], "Detection | tuple[int, int] | None"]
 HookFn = Callable[[Context, "Rect | None"], None]
+#: What to do once an element is found: click it, just report it, type into it...
+ActionFn = Callable[[Context, Detection], StepResult]
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,52 @@ def anchored_rect(dx0: int, dy0: int, dx1: int, dy1: int) -> Region:
             raise ValueError("anchored region used without a previous click")
         ax, ay = anchor
         return (ax + dx0, ay + dy0, ax + dx1, ay + dy1)
+
+    return Region(resolve)
+
+
+def fractional_rect(x0: float, y0: float, x1: float, y1: float) -> Region:
+    """Region given as fractions (0..1) of the client area.
+
+    ``fractional_rect(0, 0, 0.5, 0.5)`` is the top-left quarter and stays
+    correct at any window size.
+    """
+    return Region(lambda w, h, a: (round(w * x0), round(h * y0), round(w * x1), round(h * y1)))
+
+
+def centered_rect(width: float, height: float) -> Region:
+    """Region of ``width`` x ``height`` fractions of the frame, centred on it."""
+
+    def resolve(w: int, h: int, a: tuple[int, int] | None) -> Rect:
+        half_w, half_h = round(w * width / 2), round(h * height / 2)
+        cx, cy = w // 2, h // 2
+        return (cx - half_w, cy - half_h, cx + half_w, cy + half_h)
+
+    return Region(resolve)
+
+
+def inset_region(region: Region, dx: int, dy: int | None = None) -> Region:
+    """Shrink a region on every side (negative values grow it)."""
+    dy = dx if dy is None else dy
+
+    def resolve(w: int, h: int, a: tuple[int, int] | None) -> Rect:
+        left, top, right, bottom = region.rect(w, h, a)
+        return (left + dx, top + dy, right - dx, bottom - dy)
+
+    return Region(resolve)
+
+
+def union_regions(*regions: Region) -> Region:
+    """Bounding box of several regions, resolved against the same frame.
+
+    The bounding box may cover area none of the inputs covered; use separate
+    probes when that matters.
+    """
+    if not regions:
+        raise ValueError("union_regions needs at least one region")
+
+    def resolve(w: int, h: int, a: tuple[int, int] | None) -> Rect:
+        return union_rect(*(region.rect(w, h, a) for region in regions))
 
     return Region(resolve)
 
@@ -182,10 +230,68 @@ class ClickTarget:
     skip_states: frozenset[str] = frozenset()
     skip_label: str = ""
     fail_message: str = "target not detected"
+    #: What to do when the target is found. ``None`` means "click it" using
+    #: ``click_duration``/``settle``; see :func:`click_action`,
+    #: :func:`detect_action` and :func:`press_action` for other behaviours.
+    action: ActionFn | None = None
     success_message: Callable[[Detection], str] = field(
         default=lambda d: f"clicked ({d.cx},{d.cy}), score={d.score:.2f}"
     )
     on_fail: HookFn | None = None
+
+
+def click_action(duration: float = 0.25, settle: float = 0.12) -> ActionFn:
+    """Action that glides to the element and clicks it."""
+
+    def act(ctx: Context, found: Detection) -> StepResult:
+        click_at_client(ctx, found.cx, found.cy, duration=duration, settle=settle)
+        return StepResult(True, f"clicked ({found.cx},{found.cy}), score={found.score:.2f}")
+
+    return act
+
+
+def detect_action(label: str = "detected") -> ActionFn:
+    """Action that only reports the element (no click, no keyboard)."""
+
+    def act(ctx: Context, found: Detection) -> StepResult:
+        return StepResult(True, f"{label} at ({found.cx},{found.cy}), score={found.score:.2f}")
+
+    return act
+
+
+def press_action(keys: str, label: str | None = None) -> ActionFn:
+    """Action that types ``keys`` once the element is found."""
+
+    def act(ctx: Context, found: Detection) -> StepResult:
+        type_text(ctx, keys)
+        return StepResult(True, label or f"typed {keys!r} at ({found.cx},{found.cy})")
+
+    return act
+
+
+def wait_target(
+    name: str,
+    *probes: Probe,
+    timeout: float | None = None,
+    timeout_multiplier: float = 1.0,
+    needs_anchor: bool = False,
+    anchor_error: str = "no anchor from previous click",
+    fail_message: str = "target not detected",
+    success_label: str = "detected",
+    on_fail: HookFn | None = None,
+) -> ClickTarget:
+    """A target that waits for an element and reports it without clicking."""
+    return ClickTarget(
+        name=name,
+        probes=tuple(probes),
+        timeout=timeout,
+        timeout_multiplier=timeout_multiplier,
+        needs_anchor=needs_anchor,
+        anchor_error=anchor_error,
+        fail_message=fail_message,
+        action=detect_action(success_label),
+        on_fail=on_fail,
+    )
 
 
 def _save_failure_frame(ctx: Context, target_name: str, rect: Rect | None) -> None:
@@ -239,6 +345,10 @@ def build_click_step(target: ClickTarget) -> Callable[..., StepResult]:
                 f"{label} at ({found.cx},{found.cy}), score={found.score:.2f} — skipped click",
             )
 
+        ctx.record(f"detection:{target.name}", found)
+        if target.action is not None:
+            return target.action(ctx, found)
+
         click_at_client(
             ctx,
             found.cx,
@@ -246,7 +356,6 @@ def build_click_step(target: ClickTarget) -> Callable[..., StepResult]:
             duration=target.click_duration,
             settle=target.settle,
         )
-        ctx.record(f"detection:{target.name}", found)
         return StepResult(True, target.success_message(found))
 
     step.__name__ = f"step_{target.name}"
@@ -254,16 +363,29 @@ def build_click_step(target: ClickTarget) -> Callable[..., StepResult]:
     return step
 
 
+#: Alias: a click target is just one kind of visual step.
+build_step = build_click_step
+
 __all__ = [
+    "ActionFn",
     "ClickTarget",
     "Probe",
     "Region",
     "anchored_rect",
     "build_click_step",
+    "build_step",
+    "centered_rect",
+    "click_action",
     "detect",
+    "detect_action",
     "fixed_rect",
+    "fractional_rect",
+    "inset_region",
     "look",
     "match_specs",
     "max_size_rect",
+    "press_action",
+    "union_regions",
+    "wait_target",
     "whole_frame",
 ]

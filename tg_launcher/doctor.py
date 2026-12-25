@@ -86,6 +86,12 @@ def check_dependencies() -> list[Check]:
     return checks
 
 
+def check_recipes() -> Check:
+    from .recipes import RECIPES
+
+    return Check("recipes", "ok", ", ".join(recipe.name for recipe in RECIPES))
+
+
 def check_templates() -> list[Check]:
     from .telegram_steps import REQUIRED_TEMPLATES, missing_templates
 
@@ -181,6 +187,7 @@ def run_checks() -> list[Check]:
     """Run every diagnostic; returns one entry per check."""
     checks = [check_platform(), check_python()]
     checks.extend(check_dependencies())
+    checks.append(check_recipes())
     checks.extend(check_templates())
     checks.extend(check_settings())
     checks.append(check_dpi())

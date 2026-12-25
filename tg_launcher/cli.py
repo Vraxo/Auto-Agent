@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, recipes
 from .config import configure, get_settings
 
 log = logging.getLogger("tg_launcher")
@@ -73,9 +73,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument(
         "--app",
-        choices=("telegram",),
-        default="telegram",
-        help="which recipe to run (default: telegram)",
+        choices=recipes.names(),
+        default=recipes.names()[0],
+        help=f"which recipe to run (default: {recipes.names()[0]})",
+    )
+    parser.add_argument(
+        "--list-apps",
+        action="store_true",
+        help="list the available recipes and exit",
     )
     parser.add_argument(
         "--dry-run",
@@ -142,11 +147,15 @@ def _print_doctor() -> int:
     return exit_code(checks)
 
 
+def _print_apps() -> int:
+    for recipe in recipes.RECIPES:
+        print(f"  {recipe.name:<12} {recipe.description}")
+    return EXIT_OK
+
+
 def _print_steps(app: str) -> int:
     try:
-        from .telegram import build_workflow
-
-        workflow = build_workflow()
+        workflow = recipes.build(app)
     except ImportError as exc:  # the recipe needs the Windows-only modules
         log.error("cannot list steps here: %s", exc)
         return EXIT_UNSUPPORTED
@@ -187,6 +196,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.doctor:
         return _print_doctor()
+    if args.list_apps:
+        return _print_apps()
     if args.list_steps:
         return _print_steps(args.app)
 
@@ -204,10 +215,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             "using the built-in default Telegram passcode; set TG_PASSCODE if yours differs"
         )
 
-    from .telegram import launch_telegram_report
-
     try:
-        report = launch_telegram_report(dry_run=args.dry_run)
+        workflow = recipes.build(args.app)
+        report = workflow.execute(dry_run=args.dry_run)
     except KeyboardInterrupt:
         log.error("interrupted")
         return 130

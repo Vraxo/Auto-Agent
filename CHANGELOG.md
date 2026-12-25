@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format loosely
 follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.0]
+
+A generality pass: the app-specific actions became reusable, composable pieces.
+Default behaviour is unchanged — Telegram's recipe still unlocks, opens the drawer
+and picks the first account — but its parts are now parameters and combinators.
+
+### Added
+
+* **Generic unlock action** (`unlock`): `PasscodeScreen` describes an app's
+  passcode screen (visual detector, UI Automation checks, main-UI detector, debug
+  hook) and `UnlockIO` supplies grab/focus/keys/UIA/sleep, so the flow runs
+  against any app and any test double. `unlock_step(...)` builds the workflow
+  step with the same timeouts, dry-run behaviour and messages as before.
+* **`actions`**: app-agnostic step constructors — `click_step`, `wait_step`,
+  `sequence`, `optional`, `required`, `with_retries`, `when`, `guard`,
+  `press_keys`, `wait_seconds`, `to_step`.
+* **Target actions**: `ClickTarget.action` decides what happens on detection —
+  `click_action`, `detect_action` (report only) or `press_action` (type keys) —
+  and `wait_target(...)` builds a detect-only target.
+* **Region combinators**: `fractional_rect`, `centered_rect`, `inset_region`,
+  `union_regions`, plus `union_rect`/`intersect_rect`/`expand_rect`/
+  `translate_rect`/`rect_size` in `geometry`.
+* **`LockScreenStyle`**: the lock-screen thresholds (accent colour, pixel counts,
+  aspect ratio, link search) are parameters; `DEFAULT_LOCK_SCREEN_STYLE` keeps the
+  previous values.
+* **Recipe registry** (`recipes`) with `--app` and `--list-apps`; `--list-steps`
+  now describes the selected app, and `--doctor` reports the registry.
+
+### Changed
+
+* `lockscreen` is now only Windows glue (UIA queries, typed keys, `windows_io()`);
+  the unlock logic moved to `unlock` and Telegram's screen description to
+  `telegram_unlock`.
+* `telegram.py` builds its recipe from `actions`/`UNLOCK_STEP` instead of ad-hoc
+  closures; `workflow.click`/`workflow.unlock` delegate to `actions` (kept for
+  compatibility).
+
 ## [1.1.0]
 
 A hardening and testability pass: the behaviour is the same, but the code is now

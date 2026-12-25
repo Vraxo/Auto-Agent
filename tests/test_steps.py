@@ -11,11 +11,19 @@ from tg_launcher.steps import (
     ClickTarget,
     anchored_rect,
     build_click_step,
+    centered_rect,
+    click_action,
     detect,
+    detect_action,
     fixed_rect,
+    fractional_rect,
+    inset_region,
     look,
     match_specs,
     max_size_rect,
+    press_action,
+    union_regions,
+    wait_target,
     whole_frame,
 )
 from tg_launcher.vision import Detection, TemplateMatcher, TemplateSpec
@@ -233,3 +241,88 @@ def test_look_probe_uses_matcher(clicked, detected) -> None:
     result = build_click_step(target)(Context(hwnd=1))
     assert result.ok is True
     assert clicked == [(3, 4)]
+
+
+def test_fractional_and_centered_regions() -> None:
+    assert fractional_rect(0, 0, 0.5, 0.5).rect(400, 300) == (0, 0, 200, 150)
+    assert fractional_rect(0.25, 0.25, 0.75, 0.75).rect(400, 300) == (100, 75, 300, 225)
+    assert centered_rect(0.5, 0.5).rect(400, 300) == (100, 75, 300, 225)
+    assert centered_rect(0.2, 0.2).rect(400, 300) == (160, 120, 240, 180)
+
+
+def test_inset_and_union_regions() -> None:
+    inner = inset_region(fixed_rect(10, 10, 110, 110), 5)
+    assert inner.rect(400, 300) == (15, 15, 105, 105)
+    assert inset_region(fixed_rect(10, 10, 110, 110), 5, 10).rect(400, 300) == (15, 20, 105, 100)
+
+    both = union_regions(fixed_rect(0, 0, 10, 10), fixed_rect(20, 5, 30, 15))
+    assert both.rect(400, 300) == (0, 0, 30, 15)
+
+    with pytest.raises(ValueError):
+        union_regions()
+
+
+def test_wait_target_detects_without_clicking(clicked, detected) -> None:
+    target = wait_target(
+        "panel",
+        detect(whole_frame(), lambda roi: Detection(11, 22, 0.8)),
+        success_label="panel visible",
+    )
+    ctx = Context(hwnd=1)
+    result = build_click_step(target)(ctx)
+    assert result.ok is True
+    assert "panel visible" in result.detail
+    assert clicked == []
+    # A detection is recorded for later inspection.
+    assert ctx.results["detection:panel"].cx == 11
+
+
+def test_click_action_is_used_when_configured(clicked, detected) -> None:
+    target = ClickTarget(
+        name="act",
+        probes=(detect(whole_frame(), lambda roi: Detection(3, 4)),),
+        action=click_action(duration=0.0, settle=0.0),
+    )
+    result = build_click_step(target)(Context(hwnd=1))
+    assert result.ok is True
+    assert clicked == [(3, 4)]
+
+
+def test_detect_action_reports_the_element(detected) -> None:
+    seen: list[tuple[int, int]] = []
+    report = detect_action("seen")
+
+    def action(ctx, found):
+        seen.append((found.cx, found.cy))
+        return report(ctx, found)
+
+    target = ClickTarget(
+        name="d",
+        probes=(detect(whole_frame(), lambda roi: Detection(7, 8, 0.75)),),
+        action=action,
+    )
+    result = build_click_step(target)(Context(hwnd=1))
+    assert result.ok is True
+    assert seen == [(7, 8)]
+    assert "seen at (7,8)" in result.detail
+
+
+def test_press_action_types_into_the_app(detected, monkeypatch) -> None:
+    typed: list[str] = []
+    monkeypatch.setattr(
+        steps_module, "type_text", lambda ctx, text, interval=0.01: typed.append(text)
+    )
+    target = ClickTarget(
+        name="search",
+        probes=(detect(whole_frame(), lambda roi: Detection(5, 5)),),
+        action=press_action("hello"),
+    )
+    result = build_click_step(target)(Context(hwnd=1))
+    assert result.ok is True
+    assert typed == ["hello"]
+
+
+def test_build_step_alias() -> None:
+    from tg_launcher.steps import build_step
+
+    assert build_step is build_click_step
