@@ -177,5 +177,6 @@ def test_unknown_chat_click_mode_is_rejected() -> None:
     assert excinfo.value.code == 2
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="on Windows it really looks at the app")
 def test_list_chats_needs_windows() -> None:
     assert main(["--list-chats"]) == EXIT_UNSUPPORTED
