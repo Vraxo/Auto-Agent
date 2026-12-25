@@ -1,0 +1,226 @@
+"""Command-line interface: ``tg-launcher`` / ``python -m tg_launcher``."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .config import configure, get_settings
+
+log = logging.getLogger("tg_launcher")
+
+EXIT_OK = 0
+EXIT_WORKFLOW_FAILED = 1
+EXIT_USAGE = 2
+EXIT_UNSUPPORTED = 3
+
+
+LOGGER_NAME = "tg_launcher"
+
+_installed_handlers: list[logging.Handler] = []
+
+
+class _BelowWarning(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno < logging.WARNING
+
+
+def configure_logging(verbose: bool = False, quiet: bool = False) -> None:
+    """Send informational output to stdout and warnings/errors to stderr.
+
+    Only the package's own logger is configured, so embedding the launcher in a
+    larger program does not hijack that program's logging setup.
+    """
+    level = logging.WARNING if quiet else (logging.DEBUG if verbose else logging.INFO)
+    logger = logging.getLogger(LOGGER_NAME)
+    logger.setLevel(level)
+
+    for handler in _installed_handlers:
+        logger.removeHandler(handler)
+    _installed_handlers.clear()
+
+    info_stream = logging.StreamHandler(sys.stdout)
+    info_stream.setLevel(level)
+    info_stream.addFilter(_BelowWarning())
+    info_stream.setFormatter(logging.Formatter("%(message)s"))
+
+    error_stream = logging.StreamHandler(sys.stderr)
+    error_stream.setLevel(logging.WARNING)
+    error_stream.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+
+    for handler in (info_stream, error_stream):
+        logger.addHandler(handler)
+        _installed_handlers.append(handler)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="tg-launcher",
+        description=(
+            "Open Telegram and walk to the account switcher by looking at the "
+            "screen — no Telegram API, no credentials, no bot token."
+        ),
+        epilog=(
+            "Environment: TG_PASSCODE, TG_DEBUG, TG_LAUNCH_TIMEOUT, TG_STEP_TIMEOUT, "
+            "TG_UNLOCK_TIMEOUT, TG_MATCH_THRESHOLD, TG_POLL_INTERVAL, TG_DEBUG_DIR."
+        ),
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument(
+        "--app",
+        choices=("telegram",),
+        default="telegram",
+        help="which recipe to run (default: telegram)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="detect UI elements and report what would be clicked, without clicking",
+    )
+    parser.add_argument(
+        "--doctor",
+        action="store_true",
+        help="print environment diagnostics and exit",
+    )
+    parser.add_argument(
+        "--list-steps",
+        action="store_true",
+        help="print the steps of the selected recipe and exit",
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="verbose logging plus screenshots of failed matches (TG_DEBUG=1)",
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help="debug-level logging")
+    parser.add_argument("-q", "--quiet", action="store_true", help="only warnings and errors")
+    parser.add_argument(
+        "--passcode",
+        metavar="PIN",
+        help="Telegram local passcode (prefer the TG_PASSCODE environment variable)",
+    )
+    parser.add_argument(
+        "--launch-timeout",
+        type=float,
+        metavar="SECONDS",
+        help="how long to wait for the app window (default: 12)",
+    )
+    parser.add_argument(
+        "--step-timeout",
+        type=float,
+        metavar="SECONDS",
+        help="default timeout for a visual click step",
+    )
+    parser.add_argument(
+        "--unlock-timeout",
+        type=float,
+        metavar="SECONDS",
+        help="how long to wait for the lock screen or main UI",
+    )
+    parser.add_argument(
+        "--debug-dir",
+        metavar="PATH",
+        help="where to write debug screenshots (default: ./debug)",
+    )
+    return parser
+
+
+def _print_doctor() -> int:
+    from .doctor import exit_code, run_checks
+
+    checks = run_checks()
+    for check in checks:
+        print(check.render())
+    errors = sum(1 for check in checks if check.status == "error")
+    warnings = sum(1 for check in checks if check.status == "warn")
+    print(f"\n{len(checks)} checks, {errors} failed, {warnings} warnings")
+    return exit_code(checks)
+
+
+def _print_steps(app: str) -> int:
+    try:
+        from .telegram import build_workflow
+
+        workflow = build_workflow()
+    except ImportError as exc:  # the recipe needs the Windows-only modules
+        log.error("cannot list steps here: %s", exc)
+        return EXIT_UNSUPPORTED
+    print(f"{app}: {len(workflow.steps)} steps")
+    for index, step in enumerate(workflow.steps, start=1):
+        requirement = "required" if step.required else "optional"
+        retries = f", {step.retries} retries" if step.retries else ""
+        print(f"  {index}. {step.name} ({requirement}{retries})")
+    return EXIT_OK
+
+
+def _apply_overrides(args: argparse.Namespace) -> None:
+    overrides: dict[str, Any] = {}
+    if args.passcode is not None:
+        overrides["passcode"] = args.passcode
+        log.warning(
+            "--passcode is visible in the process list; prefer the TG_PASSCODE environment variable"
+        )
+    if args.launch_timeout is not None:
+        overrides["launch_timeout"] = max(0.1, args.launch_timeout)
+    if args.step_timeout is not None:
+        overrides["step_timeout"] = max(0.1, args.step_timeout)
+    if args.unlock_timeout is not None:
+        overrides["unlock_timeout"] = max(0.1, args.unlock_timeout)
+        overrides["unlock_timeout_after_launch"] = max(0.1, args.unlock_timeout)
+    if args.debug_dir is not None:
+        overrides["debug_dir"] = Path(args.debug_dir).expanduser()
+    if args.debug:
+        overrides["debug"] = True
+    configure(**overrides)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Entry point; returns a process exit code."""
+    args = build_parser().parse_args(argv)
+    configure_logging(verbose=args.verbose or args.debug, quiet=args.quiet)
+    _apply_overrides(args)
+
+    if args.doctor:
+        return _print_doctor()
+    if args.list_steps:
+        return _print_steps(args.app)
+
+    if sys.platform != "win32":
+        log.error(
+            "tg-launcher drives the Windows UI and only runs on Windows "
+            "(detected %s). Use --doctor for diagnostics.",
+            sys.platform,
+        )
+        return EXIT_UNSUPPORTED
+
+    settings = get_settings()
+    if settings.using_default_passcode:
+        log.warning(
+            "using the built-in default Telegram passcode; set TG_PASSCODE if yours differs"
+        )
+
+    from .telegram import launch_telegram_report
+
+    try:
+        report = launch_telegram_report(dry_run=args.dry_run)
+    except KeyboardInterrupt:
+        log.error("interrupted")
+        return 130
+    except Exception as exc:  # missing optional dependency, unexpected UI state, ...
+        log.debug("workflow crashed", exc_info=True)
+        log.error("the workflow crashed: %s (run --doctor)", exc)
+        return EXIT_WORKFLOW_FAILED
+    finally:
+        from .capture import close_capture
+
+        close_capture()
+
+    if not report.outcomes:
+        log.error("the workflow never started; run --doctor for details")
+        return EXIT_WORKFLOW_FAILED
+    return EXIT_OK if report.ok else EXIT_WORKFLOW_FAILED

@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+from tg_launcher import config
+from tg_launcher.config import Settings
+
+
+def test_defaults_without_environment() -> None:
+    settings = Settings.from_env({})
+    assert settings.passcode == config.DEFAULT_PASSCODE
+    assert settings.debug is False
+    assert settings.launch_timeout == 12.0
+    assert settings.step_timeout == 4.0
+    assert settings.match_threshold == pytest.approx(0.55)
+    assert settings.using_default_passcode is True
+
+
+def test_env_overrides() -> None:
+    settings = Settings.from_env(
+        {
+            "TG_PASSCODE": "4321",
+            "TG_DEBUG": "1",
+            "TG_LAUNCH_TIMEOUT": "3.5",
+            "TG_STEP_TIMEOUT": "I am not a number",
+            "TG_MATCH_THRESHOLD": "0.8",
+            "TG_POLL_INTERVAL": "0.2",
+            "TG_DEBUG_DIR": "~/somewhere",
+        }
+    )
+    assert settings.passcode == "4321"
+    assert settings.debug is True
+    assert settings.launch_timeout == pytest.approx(3.5)
+    # Invalid numbers fall back to the default instead of raising.
+    assert settings.step_timeout == 4.0
+    assert settings.match_threshold == pytest.approx(0.8)
+    assert settings.debug_dir == Path("~/somewhere").expanduser()
+    assert settings.using_default_passcode is False
+
+
+@pytest.mark.parametrize("raw", ["nope", "-1", "1.5"])
+def test_out_of_range_threshold_falls_back(raw: str) -> None:
+    assert Settings.from_env({"TG_MATCH_THRESHOLD": raw}).match_threshold == pytest.approx(0.55)
+
+
+def test_passcode_never_in_repr() -> None:
+    settings = Settings.from_env({"TG_PASSCODE": "super-secret"})
+    assert "super-secret" not in repr(settings)
+    assert "super-secret" not in str(settings)
+
+
+def test_start_menu_paths_are_derived_from_environment() -> None:
+    settings = Settings.from_env(
+        {"APPDATA": r"C:\Users\me\AppData\Roaming", "ProgramData": r"C:\ProgramData"}
+    )
+    assert str(settings.start_menu_programs).endswith(os.path.join("Programs"))
+    assert (
+        "AppData" in str(settings.start_menu_programs) or settings.start_menu_programs.is_absolute()
+    )
+    assert "ProgramData" in str(settings.all_users_start_menu_programs)
+
+
+def test_configure_and_reset() -> None:
+    original = config.get_settings()
+    config.configure(step_timeout=1.25, debug=True, passcode=None)  # None is ignored
+    assert config.get_settings().step_timeout == pytest.approx(1.25)
+    assert config.get_settings().debug is True
+    assert config.get_settings().passcode == original.passcode
+
+    config.reset_settings()
+    assert config.get_settings().step_timeout == pytest.approx(4.0)
+
+
+def test_with_overrides_returns_a_copy() -> None:
+    settings = Settings.from_env({})
+    changed = settings.with_overrides(step_timeout=2.0)
+    assert changed is not settings
+    assert changed.step_timeout == pytest.approx(2.0)
+    assert settings.step_timeout == pytest.approx(4.0)

@@ -1,0 +1,126 @@
+"""Screen I/O used by the declarative click steps.
+
+``wait_for_visual`` polls the app until a detector fires and
+``click_at_client`` moves and clicks inside the window's client area. The
+Windows imports are done inside the functions so that this module — and the
+step definitions that build on it — stay importable (and testable) on any OS.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from typing import Any
+
+from .config import get_settings
+
+log = logging.getLogger(__name__)
+
+
+def coords_of(result: Any) -> tuple[float, float] | None:
+    """Extract ``(x, y)`` from a detection, a tuple, or anything with ``cx/cy``."""
+    if isinstance(result, (tuple, list)) and len(result) >= 2:
+        x, y = result[0], result[1]
+        if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+            return float(x), float(y)
+        return None
+    x, y = getattr(result, "cx", None), getattr(result, "cy", None)
+    if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+        return float(x), float(y)
+    return None
+
+
+def wait_for_visual(
+    hwnd: int,
+    detector: Callable[[Any], Any],
+    timeout: float | None = None,
+    poll: float | None = None,
+    ensure_foreground: bool = True,
+    stable: bool = True,
+    stable_tol: float | None = None,
+) -> Any | None:
+    """Poll the window's client area until ``detector(frame_rgb)`` is truthy.
+
+    With ``stable=True`` (the default) a detection must repeat on two
+    consecutive polls at nearly the same position (within ``stable_tol`` px).
+    That avoids clicking UI elements that are still mid-animation.
+    """
+    from .capture import grab_client_rgb
+
+    settings = get_settings()
+    timeout = settings.step_timeout if timeout is None else timeout
+    poll = settings.poll_interval if poll is None else poll
+    stable_tol = settings.stable_tolerance if stable_tol is None else stable_tol
+
+    deadline = time.monotonic() + timeout
+    previous: Any | None = None
+
+    while time.monotonic() < deadline:
+        if ensure_foreground:
+            import win32gui
+
+            if win32gui.GetForegroundWindow() != hwnd:
+                from .windows import focus_window
+
+                focus_window(hwnd)
+                time.sleep(poll)
+                continue
+
+        frame = grab_client_rgb(hwnd)
+        result = detector(frame) if frame is not None else None
+
+        if not result:
+            previous = None
+        elif not stable:
+            return result
+        elif previous is None:
+            # First sighting: confirm it on the next poll before acting on it.
+            previous = result
+        else:
+            first = coords_of(previous)
+            second = coords_of(result)
+            if first is None or second is None:
+                return result
+            if abs(first[0] - second[0]) <= stable_tol and abs(first[1] - second[1]) <= stable_tol:
+                return result
+            previous = result
+
+        time.sleep(poll)
+
+    log.debug("timed out after %.1fs waiting for a visual match", timeout)
+    return None
+
+
+def click_at_client(
+    ctx: Any,
+    cx: int,
+    cy: int,
+    duration: float = 0.25,
+    settle: float = 0.12,
+) -> None:
+    """Smoothly move to client coordinates ``(cx, cy)`` and click.
+
+    In dry-run mode the click is recorded but not performed.
+    """
+    if getattr(ctx, "dry_run", False):
+        ctx.last_click = (cx, cy)
+        log.info("dry-run: would click client (%d,%d)", cx, cy)
+        return
+
+    import win32gui
+
+    from .mouse import smooth_click_at
+    from .windows import focus_window
+
+    if win32gui.GetForegroundWindow() != ctx.hwnd:
+        focus_window(ctx.hwnd)
+        time.sleep(0.05)
+
+    sx, sy = win32gui.ClientToScreen(ctx.hwnd, (cx, cy))
+    smooth_click_at(sx, sy, duration=duration)
+    ctx.last_click = (cx, cy)
+    clicks: list[tuple[int, int]] = ctx.results.setdefault("clicks", [])
+    clicks.append((cx, cy))
+    if settle:
+        time.sleep(settle)

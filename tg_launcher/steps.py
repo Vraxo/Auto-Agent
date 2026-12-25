@@ -8,27 +8,32 @@ Instead of hand-writing one function per click, describe a target:
         ...
     )
 
-and let `build_click_step` produce the runner-compatible step. Regions,
-template matching, stability-aware waiting, "already open" skipping and anchor
-recording are all handled here.
+and let :func:`build_click_step` produce the runner-compatible step. Regions,
+template matching, stability-aware waiting, "already open" skipping, failure
+diagnostics and anchor recording are all handled here.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Callable
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
 import numpy as np
 
-from .config import DEBUG_UIA
-from .runner import Context, StepResult, clamp_rect, click_at_client, wait_for_visual
+from .config import get_settings
+from .geometry import Rect, clamp_rect
+from .interaction import click_at_client, wait_for_visual
+from .runner import Context, StepResult
 from .vision import Detection, TemplateMatcher, TemplateSpec
+
+log = logging.getLogger(__name__)
 
 # A region function receives (client_w, client_h, anchor) and returns an
 # unclamped client-space rect (left, top, right, bottom).
-RegionFn = Callable[[int, int, "tuple[int, int] | None"], "tuple[int, int, int, int]"]
+RegionFn = Callable[[int, int, "tuple[int, int] | None"], Rect]
 DetectorFn = Callable[[np.ndarray], "Detection | tuple[int, int] | None"]
-HookFn = Callable[[Context, "tuple[int, int, int, int] | None"], None]
+HookFn = Callable[[Context, "Rect | None"], None]
 
 
 @dataclass(frozen=True)
@@ -37,24 +42,37 @@ class Region:
 
     fn: RegionFn
 
-    def rect(
-        self, width: int, height: int, anchor: tuple[int, int] | None = None
-    ) -> tuple[int, int, int, int]:
+    def rect(self, width: int, height: int, anchor: tuple[int, int] | None = None) -> Rect:
         return self.fn(width, height, anchor)
 
 
 def fixed_rect(left: int, top: int, right: int, bottom: int) -> Region:
+    """A region at fixed client coordinates."""
     return Region(lambda w, h, a: (left, top, right, bottom))
 
 
+def whole_frame() -> Region:
+    """The entire client area."""
+    return Region(lambda w, h, a: (0, 0, w, h))
+
+
 def max_size_rect(max_w: int, max_h: int) -> Region:
-    """Top-left anchored rect: (0, 0, min(w, max_w), min(h, max_h))."""
+    """Top-left anchored rect: ``(0, 0, min(w, max_w), min(h, max_h))``."""
     return Region(lambda w, h, a: (0, 0, min(w, max_w), min(h, max_h)))
 
 
 def anchored_rect(dx0: int, dy0: int, dx1: int, dy1: int) -> Region:
-    """Rect offset from ctx.last_click: (ax+dx0, ay+dy0, ax+dx1, ay+dy1)."""
-    return Region(lambda w, h, a: (a[0] + dx0, a[1] + dy0, a[0] + dx1, a[1] + dy1))
+    """Rect offset from ``ctx.last_click``: ``(ax+dx0, ay+dy0, ax+dx1, ay+dy1)``."""
+
+    def resolve(
+        width: int, height: int, anchor: tuple[int, int] | None
+    ) -> tuple[int, int, int, int]:
+        if anchor is None:
+            raise ValueError("anchored region used without a previous click")
+        ax, ay = anchor
+        return (ax + dx0, ay + dy0, ax + dx1, ay + dy1)
+
+    return Region(resolve)
 
 
 @dataclass(frozen=True)
@@ -76,44 +94,54 @@ def match_specs(
     left: int = 0,
     top: int = 0,
 ) -> Detection | None:
-    """Return the highest-scoring match across `specs`, in client space."""
+    """Return the highest-scoring match across ``specs``, in client space."""
+    roi_gray = roi if roi.ndim == 2 else None
     best: Detection | None = None
     for spec in specs:
-        found = matcher.match(roi, spec.name, flip_y=spec.flip_y)
+        if roi_gray is not None:
+            found = matcher.match_gray(roi_gray, spec.name, flip_y=spec.flip_y)
+        else:
+            found = matcher.match(roi, spec.name, flip_y=spec.flip_y)
         if found is None:
             continue
         rx, ry, score = found
         if best is None or score > best.score:
             best = Detection(left + rx, top + ry, score, spec.state)
 
-    if best is not None and DEBUG_UIA:
-        print(
-            f"  [debug] match at ({best.cx},{best.cy}) "
-            f"score={best.score:.2f} state={best.state}"
+    if best is not None and get_settings().debug:
+        log.debug(
+            "match at (%d,%d) score=%.2f state=%s",
+            best.cx,
+            best.cy,
+            best.score,
+            best.state,
         )
     return best
 
 
-def _run_probe(probe: Probe, arr: np.ndarray, anchor, rect_hint: list) -> Detection | None:
+def _run_probe(
+    probe: Probe, arr: np.ndarray, anchor: tuple[int, int] | None
+) -> tuple[Detection | None, Rect]:
+    """Run one probe against a frame; also returns the clamped rect searched."""
     h, w = arr.shape[:2]
-    rect = probe.region.rect(w, h, anchor)
-    left, top, right, bottom = clamp_rect(rect, w, h)
-    rect_hint[0] = (left, top, right, bottom)
+    left, top, right, bottom = clamp_rect(probe.region.rect(w, h, anchor), w, h)
+    rect: Rect = (left, top, right, bottom)
     if right - left < probe.min_w or bottom - top < probe.min_h:
-        return None
+        return None, rect
 
     roi = arr[top:bottom, left:right]
     if probe.custom is not None:
         found = probe.custom(roi)
         if found is None:
-            return None
+            return None, rect
         if isinstance(found, Detection):
-            return Detection(left + found.cx, top + found.cy, found.score, found.state)
-        return Detection(left + found[0], top + found[1])
+            return Detection(left + found.cx, top + found.cy, found.score, found.state), rect
+        x, y = found[0], found[1]
+        return Detection(left + x, top + y), rect
 
     if probe.matcher is None or not probe.specs:
-        return None
-    return match_specs(probe.matcher, roi, probe.specs, left=left, top=top)
+        return None, rect
+    return match_specs(probe.matcher, roi, probe.specs, left=left, top=top), rect
 
 
 def look(
@@ -123,10 +151,8 @@ def look(
     min_w: int = 8,
     min_h: int = 8,
 ) -> Probe:
-    """Probe that looks for template variants inside `region`."""
-    return Probe(
-        region=region, specs=tuple(specs), matcher=matcher, min_w=min_w, min_h=min_h
-    )
+    """Probe that looks for template variants inside ``region``."""
+    return Probe(region=region, specs=tuple(specs), matcher=matcher, min_w=min_w, min_h=min_h)
 
 
 def detect(
@@ -136,7 +162,7 @@ def detect(
     min_w: int = 8,
     min_h: int = 8,
 ) -> Probe:
-    """Probe that runs a custom detector inside `region`."""
+    """Probe that runs a custom detector inside ``region``."""
     return Probe(region=region, custom=detector, min_w=min_w, min_h=min_h)
 
 
@@ -146,7 +172,9 @@ class ClickTarget:
 
     name: str
     probes: tuple[Probe, ...]
-    timeout: float = 4.0
+    #: Explicit timeout; when None, ``settings.step_timeout * timeout_multiplier``.
+    timeout: float | None = None
+    timeout_multiplier: float = 1.0
     click_duration: float = 0.25
     settle: float = 0.12
     needs_anchor: bool = False
@@ -154,49 +182,88 @@ class ClickTarget:
     skip_states: frozenset[str] = frozenset()
     skip_label: str = ""
     fail_message: str = "target not detected"
-    success_message: Callable[[Detection], str] = (
-        lambda d: f"clicked ({d.cx},{d.cy}), score={d.score:.2f}"
+    success_message: Callable[[Detection], str] = field(
+        default=lambda d: f"clicked ({d.cx},{d.cy}), score={d.score:.2f}"
     )
     on_fail: HookFn | None = None
 
 
+def _save_failure_frame(ctx: Context, target_name: str, rect: Rect | None) -> None:
+    """Persist the frame that failed to match when debug artifacts are on."""
+    if not get_settings().debug:
+        return
+    # Imported lazily: the debug helpers depend on Windows-only capture code.
+    from .debug import save_frame
+
+    save_frame(ctx, f"fail_{target_name}", rect)
+
+
 def build_click_step(target: ClickTarget) -> Callable[..., StepResult]:
-    """Turn a ClickTarget into a runner Step callable: fn(ctx, timeout=None)."""
+    """Turn a :class:`ClickTarget` into a runner ``Step`` callable: ``fn(ctx, timeout=None)``."""
 
     def step(ctx: Context, timeout: float | None = None) -> StepResult:
         anchor = ctx.last_click
         if target.needs_anchor and anchor is None:
             return StepResult(False, target.anchor_error)
 
-        t = target.timeout if timeout is None else timeout
-        rect_hint: list = [None]
+        if timeout is not None:
+            effective_timeout: float | None = timeout
+        elif target.timeout is not None:
+            effective_timeout = target.timeout
+        else:
+            effective_timeout = get_settings().step_timeout * target.timeout_multiplier
+        searched: list[Rect] = []
 
         def detect_fn(arr: np.ndarray) -> Detection | None:
             for probe in target.probes:
-                found = _run_probe(probe, arr, anchor, rect_hint)
+                found, rect = _run_probe(probe, arr, anchor)
+                searched.append(rect)
                 if found is not None:
                     return found
             return None
 
-        found = wait_for_visual(ctx.hwnd, detect_fn, timeout=t, stable=True)
+        found = wait_for_visual(ctx.hwnd, detect_fn, timeout=effective_timeout, stable=True)
         if found is None:
+            last_rect = searched[-1] if searched else None
+            _save_failure_frame(ctx, target.name, last_rect)
             if target.on_fail is not None:
-                target.on_fail(ctx, rect_hint[0])
+                target.on_fail(ctx, last_rect)
             return StepResult(False, target.fail_message)
 
         if found.state in target.skip_states:
+            # Remember where the element is so anchored probes still work.
             ctx.last_click = (found.cx, found.cy)
             label = target.skip_label or "already open"
             return StepResult(
                 True,
-                f"{label} at ({found.cx},{found.cy}), "
-                f"score={found.score:.2f} — skipped click",
+                f"{label} at ({found.cx},{found.cy}), score={found.score:.2f} — skipped click",
             )
 
         click_at_client(
-            ctx, found.cx, found.cy, duration=target.click_duration, settle=target.settle
+            ctx,
+            found.cx,
+            found.cy,
+            duration=target.click_duration,
+            settle=target.settle,
         )
+        ctx.record(f"detection:{target.name}", found)
         return StepResult(True, target.success_message(found))
 
     step.__name__ = f"step_{target.name}"
+    step.__qualname__ = f"step_{target.name}"
     return step
+
+
+__all__ = [
+    "ClickTarget",
+    "Probe",
+    "Region",
+    "anchored_rect",
+    "build_click_step",
+    "detect",
+    "fixed_rect",
+    "look",
+    "match_specs",
+    "max_size_rect",
+    "whole_frame",
+]
