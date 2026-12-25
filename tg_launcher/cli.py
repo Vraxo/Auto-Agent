@@ -6,11 +6,12 @@ import argparse
 import logging
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from . import __version__, recipes
-from .config import configure, get_settings
+from .config import configure, get_settings, set_settings
 
 log = logging.getLogger("tg_launcher")
 
@@ -67,8 +68,9 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "Environment: TG_PASSCODE, TG_DEBUG, TG_LAUNCH_TIMEOUT, TG_STEP_TIMEOUT, "
-            "TG_UNLOCK_TIMEOUT, TG_ACCOUNT, TG_CLICK_DURATION, TG_CLICK_SETTLE, "
-            "TG_MATCH_THRESHOLD, TG_POLL_INTERVAL, TG_DEBUG_DIR."
+            "TG_UNLOCK_TIMEOUT, TG_ACCOUNT, TG_CHAT, TG_CHAT_CLICK, TG_CHAT_BUTTON, "
+            "TG_CHAT_TIMEOUT, TG_CLICK_DURATION, TG_CLICK_SETTLE, TG_MATCH_THRESHOLD, "
+            "TG_POLL_INTERVAL, TG_DEBUG_DIR."
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -115,6 +117,32 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         metavar="N",
         help="which account row to open, counting from the top (default: 1)",
+    )
+    parser.add_argument(
+        "--chat",
+        metavar="NAME",
+        help="after the account picker, open the chat with this title (TG_CHAT)",
+    )
+    parser.add_argument(
+        "--chat-click",
+        choices=("open", "row"),
+        help='click the row\'s "Open" button (default) or the row itself',
+    )
+    parser.add_argument(
+        "--chat-button",
+        metavar="LABEL",
+        help='label of the button inside the row (default: "open")',
+    )
+    parser.add_argument(
+        "--chat-timeout",
+        type=float,
+        metavar="SECONDS",
+        help="how long to wait for the chat to appear (default: 6)",
+    )
+    parser.add_argument(
+        "--list-chats",
+        action="store_true",
+        help="print the chat titles the locator can see in the open Telegram window and exit",
     )
     parser.add_argument(
         "--click-duration",
@@ -186,8 +214,39 @@ def _print_steps(app: str) -> int:
     return EXIT_OK
 
 
+def _print_chats(app: str) -> int:
+    """Show what the chat locator sees, without clicking anything."""
+    from .telegram_chats import list_chats
+    from .workflow import ensure_app_ready
+
+    try:
+        workflow = recipes.build(app)
+    except ImportError as exc:
+        log.error("cannot look at chats here: %s", exc)
+        return EXIT_UNSUPPORTED
+
+    ctx = ensure_app_ready(workflow.app)
+    if ctx is None:
+        log.error("could not bring %s into view", workflow.app.launcher_name)
+        return EXIT_WORKFLOW_FAILED
+
+    titles = list_chats(ctx.hwnd)
+    if not titles:
+        log.warning(
+            "no chat titles found; open a chat list in the app, or run with --debug "
+            "to dump the accessibility tree"
+        )
+        return EXIT_WORKFLOW_FAILED
+    print(f"{len(titles)} chat(s) visible:")
+    for title in titles:
+        print(f"  {title}")
+    return EXIT_OK
+
+
 def _apply_overrides(args: argparse.Namespace) -> None:
     overrides: dict[str, Any] = {}
+    # ``--chat ""`` is a way to clear a chat inherited from the environment.
+    clear_chat = False
     if args.passcode is not None:
         overrides["passcode"] = args.passcode
         log.warning(
@@ -195,6 +254,18 @@ def _apply_overrides(args: argparse.Namespace) -> None:
         )
     if args.account is not None:
         overrides["account_index"] = max(1, args.account)
+    if args.chat is not None:
+        name = args.chat.strip()
+        if name:
+            overrides["chat"] = name
+        else:
+            clear_chat = True
+    if args.chat_click is not None:
+        overrides["chat_click"] = args.chat_click
+    if args.chat_button is not None:
+        overrides["chat_button"] = args.chat_button.strip() or "open"
+    if args.chat_timeout is not None:
+        overrides["chat_timeout"] = max(0.1, args.chat_timeout)
     if args.click_duration is not None:
         overrides["click_duration"] = max(0.0, args.click_duration)
     if args.click_settle is not None:
@@ -210,7 +281,9 @@ def _apply_overrides(args: argparse.Namespace) -> None:
         overrides["debug_dir"] = Path(args.debug_dir).expanduser()
     if args.debug:
         overrides["debug"] = True
-    configure(**overrides)
+    settings = configure(**overrides)
+    if clear_chat:
+        settings = set_settings(replace(settings, chat=None))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -233,6 +306,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             sys.platform,
         )
         return EXIT_UNSUPPORTED
+
+    if args.list_chats:
+        return _print_chats(args.app)
 
     settings = get_settings()
     if settings.using_default_passcode:

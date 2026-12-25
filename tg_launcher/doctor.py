@@ -12,7 +12,7 @@ import logging
 import platform
 import sys
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from .config import get_settings
 
@@ -180,6 +180,16 @@ def check_window_state(hwnd: int) -> Check:
     return Check("window state", "warn", detail)
 
 
+def _chat_detail(settings: Any) -> str:
+    """What the run will do after the account picker."""
+    if not settings.chat:
+        return "none (the recipe stops at the account picker)"
+    what = (
+        "its row itself" if settings.chat_click == "row" else f'its "{settings.chat_button}" button'
+    )
+    return f"{settings.chat!r} → click {what} within {settings.chat_timeout:g}s"
+
+
 def check_settings() -> list[Check]:
     settings = get_settings()
     checks = [
@@ -192,6 +202,7 @@ def check_settings() -> list[Check]:
                 f"threshold={settings.match_threshold:g}"
             ),
         ),
+        Check("chat", "ok", _chat_detail(settings)),
         Check(
             "debug artifacts",
             "ok",

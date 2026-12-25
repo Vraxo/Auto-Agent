@@ -111,6 +111,25 @@ def type_text(ctx: Any, text: str, interval: float = 0.01) -> None:
     auto.SendKeys(text, interval=interval)
 
 
+def click_at_screen(
+    ctx: Any,
+    sx: int,
+    sy: int,
+    duration: float | None = None,
+    settle: float | None = None,
+) -> tuple[int, int]:
+    """Click at screen coordinates, returning the client point that was clicked.
+
+    UI Automation reports rectangles in screen space while the steps think in
+    client space, so this is the one conversion point.
+    """
+    import win32gui
+
+    cx, cy = win32gui.ScreenToClient(ctx.hwnd, (int(sx), int(sy)))
+    click_at_client(ctx, int(cx), int(cy), duration=duration, settle=settle)
+    return int(cx), int(cy)
+
+
 def click_at_client(
     ctx: Any,
     cx: int,

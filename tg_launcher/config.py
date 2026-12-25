@@ -14,6 +14,10 @@ Environment variable         Meaning
 ``TG_ACCOUNT``               Which account row to open (1 = first, default)
 ``TG_CLICK_DURATION``        Glide time per click in seconds (default 0 = jump)
 ``TG_CLICK_SETTLE``          Pause after a click in seconds (default 0)
+``TG_CHAT``                   Chat to open by name (default: none, stop at accounts)
+``TG_CHAT_CLICK``            ``open`` (the row's button) or ``row`` (default ``open``)
+``TG_CHAT_BUTTON``           Label of the button inside the row (default ``open``)
+``TG_CHAT_TIMEOUT``          Seconds to wait for the chat to appear
 ``TG_MATCH_THRESHOLD``       Template match score in ``[0, 1]``
 ``TG_POLL_INTERVAL``         Seconds between screenshots while waiting
 ``TG_DEBUG_DIR``             Where debug artifacts are written
@@ -87,6 +91,21 @@ def _env_int(
     return value
 
 
+def _env_text(env: Mapping[str, str], key: str, default: str | None) -> str | None:
+    raw = env.get(key)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip()
+
+
+def _env_choice(env: Mapping[str, str], key: str, default: str, choices: tuple[str, ...]) -> str:
+    raw = env.get(key)
+    if raw is None:
+        return default
+    value = raw.strip().lower()
+    return value if value in choices else default
+
+
 def _env_path(env: Mapping[str, str], key: str, default: Path) -> Path:
     raw = env.get(key)
     if raw is None or not raw.strip():
@@ -125,6 +144,15 @@ class Settings:
     #: Which account row to open, counting from the top (1 = first).
     account_index: int = 1
 
+    #: Chat to open by name after the account picker; ``None`` stops there.
+    chat: str | None = None
+    #: Label of the button inside the chat row ("Open" in Telegram's list).
+    chat_button: str = "open"
+    #: What to click once the row is found: that button, or the row itself.
+    chat_click: str = "open"
+    #: Seconds to wait for the chat to show up in the list.
+    chat_timeout: float = 6.0
+
     #: Cursor glide per click, in seconds; 0 jumps straight to the target.
     click_duration: float = 0.0
     #: Pause after a click, in seconds (the next step waits for its own target).
@@ -153,6 +181,10 @@ class Settings:
             step_timeout=_env_float(env, "TG_STEP_TIMEOUT", 4.0, minimum=0.1),
             unlock_timeout=_env_float(env, "TG_UNLOCK_TIMEOUT", 6.0, minimum=0.1),
             account_index=_env_int(env, "TG_ACCOUNT", 1, minimum=1, maximum=99),
+            chat=_env_text(env, "TG_CHAT", None),
+            chat_button=_env_text(env, "TG_CHAT_BUTTON", "open") or "open",
+            chat_click=_env_choice(env, "TG_CHAT_CLICK", "open", ("open", "row")),
+            chat_timeout=_env_float(env, "TG_CHAT_TIMEOUT", 6.0, minimum=0.1, maximum=120.0),
             click_duration=_env_float(env, "TG_CLICK_DURATION", 0.0, minimum=0.0, maximum=5.0),
             click_settle=_env_float(env, "TG_CLICK_SETTLE", 0.0, minimum=0.0, maximum=5.0),
             match_threshold=_env_float(env, "TG_MATCH_THRESHOLD", 0.55, minimum=0.0, maximum=1.0),

@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import os
+from typing import TYPE_CHECKING, cast
 
 from .config import get_settings
 from .runner import RunReport
+from .telegram_chats import open_chat_step
 from .telegram_steps import CHEVRON_TARGET, MENU_TARGET, account_target
 from .telegram_unlock import UNLOCK_STEP
 from .workflow import AppSpec, Workflow, click
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from .telegram_chats import ChatClick
 
 TELEGRAM = AppSpec(
     executable="Telegram.exe",
@@ -27,15 +32,23 @@ TELEGRAM = AppSpec(
 
 def build_workflow() -> Workflow:
     """A fresh workflow for one run (so steps cannot leak state between runs)."""
-    return Workflow(
-        app=TELEGRAM,
-        steps=[
-            UNLOCK_STEP,
-            click(MENU_TARGET, retries=1),
-            click(CHEVRON_TARGET, retries=1),
-            click(account_target(get_settings().account_index)),
-        ],
-    )
+    settings = get_settings()
+    steps = [
+        UNLOCK_STEP,
+        click(MENU_TARGET, retries=1),
+        click(CHEVRON_TARGET, retries=1),
+        click(account_target(settings.account_index)),
+    ]
+    if settings.chat:
+        # Additive: without --chat/TG_CHAT the recipe stops at the account picker.
+        steps.append(
+            open_chat_step(
+                settings.chat,
+                click=cast("ChatClick", settings.chat_click),
+                button=settings.chat_button,
+            )
+        )
+    return Workflow(app=TELEGRAM, steps=steps)
 
 
 def launch_telegram_report(dry_run: bool = False) -> RunReport:

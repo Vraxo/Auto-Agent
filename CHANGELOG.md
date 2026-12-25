@@ -4,6 +4,34 @@ All notable changes to this project are documented here. The format loosely
 follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [1.5.0]
+
+### Added
+
+* **Open a chat by name: `--chat NAME` / `TG_CHAT`.** The recipe gains one step
+  after the account picker that finds the row whose title matches `NAME` and
+  clicks the **`Open` button inside that row** — never the row itself, which would
+  only select it. Additive: without a chat name the workflow stops at the account
+  picker exactly as before.
+* Chat lookup reads the window's **UI Automation tree** instead of pixels
+  (`uia.snapshot`, `chats.find_chat_row`), so the exact title the app published is
+  matched regardless of theme, font or DPI, and the button arrives with its own
+  rectangle — no new template assets to recapture. Matching ignores case, padding
+  and invisible joiners, unifies Arabic/Persian spellings (`ي`/`ی`, `ك`/`ک`), and
+  accepts a row label that carries the preview and the date as long as it contains
+  the title. The exact title wins over a longer one (`پارسا` ≠ `پارسا ۲`), and a row
+  without its own button never borrows a neighbour's.
+* `--chat-click open|row` (click the row deliberately), `--chat-button LABEL` (the
+  button is not labelled `Open`), `--chat-timeout SECONDS`, and `--list-chats`,
+  which prints the titles the locator can see — plus `TG_CHAT_*` equivalents and a
+  `chat` line in `--doctor`.
+* `--chat ""` clears a chat inherited from the environment.
+
+### Fixed
+
+* A chat step that cannot see the window's accessibility tree now says so, instead
+  of reporting the chat as "not found".
+
 ## [1.4.0]
 
 ### Changed
