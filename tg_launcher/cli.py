@@ -67,7 +67,8 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "Environment: TG_PASSCODE, TG_DEBUG, TG_LAUNCH_TIMEOUT, TG_STEP_TIMEOUT, "
-            "TG_UNLOCK_TIMEOUT, TG_MATCH_THRESHOLD, TG_POLL_INTERVAL, TG_DEBUG_DIR."
+            "TG_UNLOCK_TIMEOUT, TG_ACCOUNT, TG_MATCH_THRESHOLD, TG_POLL_INTERVAL, "
+            "TG_DEBUG_DIR."
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -108,6 +109,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--passcode",
         metavar="PIN",
         help="Telegram local passcode (prefer the TG_PASSCODE environment variable)",
+    )
+    parser.add_argument(
+        "--account",
+        type=int,
+        metavar="N",
+        help="which account row to open, counting from the top (default: 1)",
     )
     parser.add_argument(
         "--launch-timeout",
@@ -174,6 +181,8 @@ def _apply_overrides(args: argparse.Namespace) -> None:
         log.warning(
             "--passcode is visible in the process list; prefer the TG_PASSCODE environment variable"
         )
+    if args.account is not None:
+        overrides["account_index"] = max(1, args.account)
     if args.launch_timeout is not None:
         overrides["launch_timeout"] = max(0.1, args.launch_timeout)
     if args.step_timeout is not None:

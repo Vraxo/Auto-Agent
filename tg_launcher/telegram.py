@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import os
 
+from .config import get_settings
 from .runner import RunReport
-from .telegram_steps import ACCOUNT_TARGET, CHEVRON_TARGET, MENU_TARGET
+from .telegram_steps import CHEVRON_TARGET, MENU_TARGET, account_target
 from .telegram_unlock import UNLOCK_STEP
 from .workflow import AppSpec, Workflow, click
 
@@ -32,7 +33,7 @@ def build_workflow() -> Workflow:
             UNLOCK_STEP,
             click(MENU_TARGET, retries=1),
             click(CHEVRON_TARGET, retries=1),
-            click(ACCOUNT_TARGET),
+            click(account_target(get_settings().account_index)),
         ],
     )
 

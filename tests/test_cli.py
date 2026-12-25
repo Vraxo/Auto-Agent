@@ -104,3 +104,16 @@ def test_list_steps() -> None:
     if sys.platform != "win32":
         pytest.skip("the recipe imports Windows-only modules")
     assert main(["--list-steps"]) == EXIT_OK
+
+
+def test_account_option_overrides_the_setting() -> None:
+    from tg_launcher.config import get_settings, reset_settings
+
+    reset_settings()
+    try:
+        assert main(["--account", "0", "--doctor"]) in (0, 1)  # clamped to 1
+        assert get_settings().account_index == 1
+        assert main(["--account", "2", "--doctor"]) in (0, 1)
+        assert get_settings().account_index == 2
+    finally:
+        reset_settings()

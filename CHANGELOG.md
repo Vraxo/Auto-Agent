@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format loosely
 follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.0]
+
+### Fixed
+
+* **The second account was opened instead of the first.** The account detector
+  looked for a single avatar-shaped blob; an avatar that is a *photo* (many light
+  and dark patches, so the morphological opening split it into fragments) or
+  otherwise not one solid blob was rejected, its row disappeared from the
+  candidate list, and the **next** row — account 2 — was clicked. Rows are now
+  found as bands of foreground separated by the panel background, so a row is
+  identified by its extent (avatar + name + phone) rather than by one blob's
+  geometry.
+* The account search region now starts a little above the chevron and reaches
+  past it, so the first row's avatar can no longer be clipped out of the region.
+
+### Added
+
+* `--account N` / `TG_ACCOUNT` — which account row to open, counting from the top
+  (default `1`). The step reports what it did: `clicked account 1 of 3 at
+  (64,195)`. Asking for a row that is not in the list fails the step instead of
+  silently clicking a neighbour.
+* `detectors.find_account_rows()` and `find_account_in_roi(roi, index)`;
+  `telegram_steps.account_target(index)` builds the matching target (the existing
+  `ACCOUNT_TARGET` and `find_first_account_in_roi` remain as aliases).
+
 ## [1.2.1]
 
 ### Fixed

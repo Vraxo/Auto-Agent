@@ -43,7 +43,7 @@ def test_regions_are_client_relative() -> None:
     assert tg.MENU_REGION.rect(900, 700) == (0, 0, 320, 240)
     assert tg.DRAWER_REGION.rect(900, 700) == (0, 0, 450, 450)
     assert tg.CHEVRON_ANCHOR_REGION.rect(900, 700, (500, 300)) == (360, 160, 1000, 800)
-    assert tg.ACCOUNT_ANCHOR_REGION.rect(900, 700, (500, 300)) == (50, 310, 500, 650)
+    assert tg.ACCOUNT_ANCHOR_REGION.rect(900, 700, (500, 300)) == (50, 288, 760, 680)
 
 
 def test_targets_are_wired_up() -> None:
@@ -87,3 +87,31 @@ def test_fixed_and_anchored_regions_are_clamped_by_probe_runner() -> None:
     region = fixed_rect(-100, -100, 50, 50)
     assert region.rect(900, 700) == (-100, -100, 50, 50)
     assert anchored_rect(-500, -500, 10, 10).rect(900, 700, (100, 100)) == (-400, -400, 110, 110)
+
+
+def test_account_target_names_and_index() -> None:
+    assert tg.account_target().name == "first_account"
+    assert tg.account_target(2).name == "account_2"
+    assert tg.ACCOUNT_TARGET.name == "first_account"
+
+
+def test_account_picker_reports_how_many_rows_it_saw() -> None:
+    import numpy as np
+
+    panel = np.full((350, 450, 3), 255, dtype=np.uint8)
+    panel[40, :] = 240
+    for top in (80, 180):
+        panel[top : top + 70, 30:100] = (200, 60, 60)
+        panel[top + 15 : top + 25, 130:300] = 60
+
+    picker = tg.AccountPicker(2)
+    assert picker.rows == 0
+    point = picker(panel)
+    assert point is not None
+    assert picker.rows == 2
+    assert point[1] == pytest.approx(215, abs=20)
+
+    # Asking for a row that is not there does not fall back to a neighbour.
+    missing = tg.AccountPicker(5)
+    assert missing(panel) is None
+    assert missing.rows == 2
