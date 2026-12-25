@@ -24,8 +24,16 @@ def test_unknown_attribute_raises() -> None:
 
 
 def test_import_does_not_require_windows() -> None:
-    """Importing the package must not import pywin32 (checked by this very test)."""
-    assert "win32gui" not in sys.modules or sys.platform == "win32"
+    """Importing the package must not drag in pywin32 or uiautomation."""
+    result = _run(
+        [
+            "-c",
+            "import sys, tg_launcher; "
+            "print([m for m in ('win32gui', 'uiautomation') if m in sys.modules])",
+        ]
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "[]"
 
 
 def _run(args: list[str]) -> subprocess.CompletedProcess[str]:

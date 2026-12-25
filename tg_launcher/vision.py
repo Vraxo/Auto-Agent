@@ -61,10 +61,10 @@ def trim_uniform_border(img: np.ndarray, tol: int = 12, margin: int = 4) -> np.n
     ys, xs = np.where(diff > tol)
     if ys.size == 0:
         return img
-    y0 = max(0, int(ys.min()) - margin)
-    y1 = min(h, int(ys.max()) + 1 + margin)
-    x0 = max(0, int(xs.min()) - margin)
-    x1 = min(w, int(xs.max()) + 1 + margin)
+    y0 = max(0, int(np.min(ys)) - margin)
+    y1 = min(h, int(np.max(ys)) + 1 + margin)
+    x0 = max(0, int(np.min(xs)) - margin)
+    x1 = min(w, int(np.max(xs)) + 1 + margin)
     if (y1 - y0) < 6 or (x1 - x0) < 6:
         return img
     return img[y0:y1, x0:x1]

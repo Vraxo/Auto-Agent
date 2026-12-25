@@ -9,7 +9,9 @@ screen replaced by a sequence of synthetic Telegram frames.
 from __future__ import annotations
 
 import importlib
+import sys
 
+import fake_uiautomation
 import fake_win32
 import numpy as np
 import pytest
@@ -26,8 +28,10 @@ CLIENT_WIDTH, CLIENT_HEIGHT = 900, 700
 def desktop(monkeypatch):
     """Install the fake win32 modules for the duration of one test."""
     fake = fake_win32.install()
+    # A recipe imported earlier (on Windows, by another test) would keep using the
+    # real pywin32 objects, so drop those modules and import them again here.
     for name in fake_win32.DEPENDENT_MODULES:
-        monkeypatch.delitem(__import__("sys").modules, name, raising=False)
+        monkeypatch.delitem(sys.modules, name, raising=False)
     yield fake
     fake_win32.uninstall()
 
@@ -194,10 +198,10 @@ def test_dry_run_performs_no_clicks(desktop, monkeypatch) -> None:
 
 @pytest.fixture
 def automation(monkeypatch):
-    """Install the fake uiautomation module; drop recipe modules afterwards."""
-    import fake_uiautomation
-
+    """Install the fake uiautomation module for the duration of one test."""
     state = fake_uiautomation.install()
+    for name in fake_uiautomation.DEPENDENT_MODULES:
+        monkeypatch.delitem(sys.modules, name, raising=False)
     yield state
     fake_uiautomation.uninstall()
 

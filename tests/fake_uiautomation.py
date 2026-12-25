@@ -59,12 +59,15 @@ def install(on_send_keys: Any = None) -> FakeAutomation:
     return automation
 
 
+#: Modules that bind the fake at import time.
+DEPENDENT_MODULES = (
+    "tg_launcher.debug",
+    "tg_launcher.lockscreen",
+    "tg_launcher.telegram",
+    "tg_launcher.telegram_unlock",
+)
+
+
 def uninstall() -> None:
-    for name in (
-        "uiautomation",
-        "tg_launcher.lockscreen",
-        "tg_launcher.telegram",
-        "tg_launcher.telegram_unlock",
-        "tg_launcher.debug",
-    ):
+    for name in ("uiautomation", *DEPENDENT_MODULES):
         sys.modules.pop(name, None)

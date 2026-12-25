@@ -71,7 +71,7 @@ def find_executable(candidates: Iterable[str]) -> str | None:
     for candidate in candidates:
         if not candidate:
             continue
-        path = os.path.expandvars(os.path.expanduser(candidate))
+        path = os.path.normpath(os.path.expandvars(os.path.expanduser(candidate)))
         if os.path.isfile(path):
             return path
     return None
