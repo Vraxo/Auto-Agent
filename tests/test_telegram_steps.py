@@ -43,7 +43,7 @@ def test_regions_are_client_relative() -> None:
     assert tg.MENU_REGION.rect(900, 700) == (0, 0, 320, 240)
     assert tg.DRAWER_REGION.rect(900, 700) == (0, 0, 450, 450)
     assert tg.CHEVRON_ANCHOR_REGION.rect(900, 700, (500, 300)) == (360, 160, 1000, 800)
-    assert tg.ACCOUNT_ANCHOR_REGION.rect(900, 700, (500, 300)) == (50, 288, 760, 680)
+    assert tg.ACCOUNT_ANCHOR_REGION.rect(900, 700, (500, 300)) == (50, 322, 760, 680)
 
 
 def test_targets_are_wired_up() -> None:

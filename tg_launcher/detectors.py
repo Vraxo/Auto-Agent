@@ -136,16 +136,22 @@ def lock_screen_in_array(
 
 _MIN_ACCOUNT_ROI_H = 60
 _MIN_ACCOUNT_ROI_W = 120
-_DIVIDER_SCAN_ROWS = 140
 #: Avatars are left-aligned: only this left strip is used to find rows.
 _MAX_AVATAR_CX_RATIO = 0.38
 _MIN_AVATAR_CX_LIMIT = 120
 _MIN_ROW_HEIGHT = 18
 _MAX_ROW_HEIGHT = 170
-#: Gap (in rows) that still belongs to one account row: the gap between a name
-#: and a phone line, but smaller than the padding *between* two accounts.
-_MIN_ROW_GAP = 16
+#: Rows are separated by background, so bands must not be merged across it; the
+#: gap between a name and a phone line never splits a row because the avatar
+#: spans both.
+_MIN_ROW_GAP = 4
 _FOREGROUND_DELTA = 20
+#: A block must be at least this wide to be an avatar rather than a glyph.
+_MIN_AVATAR_WIDTH = 24
+#: Share of a band's height a block has to fill. A band is as tall as its tallest
+#: element, so an avatar column is filled top to bottom (≈1.0) while a text line
+#: is not — this is what separates an account row from the header's labels.
+_AVATAR_COLUMN_FRACTION = 0.7
 
 
 def _runs(flags: np.ndarray, *, min_gap: int = 0) -> list[tuple[int, int]]:
@@ -160,13 +166,16 @@ def _runs(flags: np.ndarray, *, min_gap: int = 0) -> list[tuple[int, int]]:
     return runs
 
 
-def _find_divider(diff: np.ndarray) -> int | None:
-    """Y of the subtle full-width divider under the panel header, if present."""
-    for y in range(4, min(diff.shape[0] - 4, _DIVIDER_SCAN_ROWS)):
-        row = diff[y]
-        if float(np.mean(row >= 5)) >= 0.70 and float(np.mean(row >= 30)) < 0.30:
-            return y
-    return None
+def _wide_blocks(
+    strip_mask: np.ndarray, *, column_fraction: float = _AVATAR_COLUMN_FRACTION
+) -> list[tuple[int, int]]:
+    """Column ranges of ``strip_mask`` filled for most of their height."""
+    fraction = strip_mask.mean(axis=0)
+    return [
+        (start, end)
+        for start, end in _runs(fraction >= column_fraction, min_gap=2)
+        if end - start + 1 >= _MIN_AVATAR_WIDTH
+    ]
 
 
 def find_account_rows(
@@ -176,14 +185,23 @@ def find_account_rows(
     min_row_height: int = _MIN_ROW_HEIGHT,
     max_row_height: int = _MAX_ROW_HEIGHT,
     min_gap: int = _MIN_ROW_GAP,
+    min_avatar_width: int = _MIN_AVATAR_WIDTH,
 ) -> list[tuple[int, int]]:
     """Click point of every account row in the switcher, top to bottom.
 
-    Rows are found as bands of foreground separated by background, which is more
-    forgiving than looking for an avatar-shaped blob: an avatar that is a photo,
-    a logo or simply a light colour still leaves a row behind (the name and phone
-    are in the same band). The old blob detector skipped such a row and clicked
-    the account *below* it — i.e. the second one.
+    A row is a band of the avatar strip that contains a *wide, mostly filled*
+    block — the avatar, or the highlighted background of the currently selected
+    account. That definition survives everything the earlier attempts tripped on:
+
+    * a photo avatar (fragments into patches) still fills its columns;
+    * the selected account's low-contrast full-width highlight is a row, not a
+      "header divider" (mistaking it for one skipped row 1 and made the second
+      account the first);
+    * the header's glyph and "Edit" label are too narrow to qualify (and the search
+      region starts below the chevron, so normally the header is not in it at all).
+
+    Bands are separated by background only, so two accounts are never merged into
+    one row.
     """
     if roi.ndim != 3 or roi.shape[2] < 3:
         return []
@@ -194,33 +212,33 @@ def find_account_rows(
     bg = np.median(roi.reshape(-1, 3), axis=0).astype(np.int16)
     diff = np.abs(roi.astype(np.int16) - bg).max(axis=2)
 
-    divider_y = _find_divider(diff)
-    search_top = (divider_y + 3) if divider_y is not None else 0
-
     strip_w = min(roi_w, max(_MIN_AVATAR_CX_LIMIT, round(roi_w * max_avatar_cx_ratio)))
     strip = diff[:, :strip_w] > _FOREGROUND_DELTA
     content = strip.sum(axis=1) >= max(3, round(0.05 * strip_w))
+    bands = [
+        (y0, y1)
+        for y0, y1 in _runs(content, min_gap=min_gap)
+        if min_row_height <= y1 - y0 + 1 <= max_row_height
+    ]
 
+    def block_of(band: tuple[int, int], fraction: float) -> tuple[int, int] | None:
+        blocks = _wide_blocks(strip[band[0] : band[1] + 1], column_fraction=fraction)
+        return blocks[0] if blocks else None
+
+    row_bands = [band for band in bands if block_of(band, _AVATAR_COLUMN_FRACTION)]
+    if not row_bands:
+        # No avatar-filled block anywhere: fall back to wide-but-thin content, so
+        # rows whose photos blend into the panel are still clickable.
+        row_bands = [
+            band
+            for band in bands
+            if (block := block_of(band, 0.0)) is not None
+            and block[1] - block[0] + 1 >= min_avatar_width
+        ]
     rows: list[tuple[int, int]] = []
-    for y0, y1 in _runs(content, min_gap=min_gap):
-        if y1 < search_top:
-            continue
-        y0 = max(y0, search_top)
-        if not (min_row_height <= y1 - y0 + 1 <= max_row_height):
-            continue
-
-        columns = np.flatnonzero(strip[y0 : y1 + 1].any(axis=0))
-        if columns.size == 0:
-            continue
-
-        # The avatar is the leftmost block of columns; faint columns inside a
-        # photo avatar are tolerated, the gap before the name is not.
-        left = int(columns[0])
-        right = left
-        for column in columns[1:]:
-            if int(column) - right > 3:
-                break
-            right = int(column)
+    for y0, y1 in row_bands:
+        block = block_of((y0, y1), _AVATAR_COLUMN_FRACTION) or block_of((y0, y1), 0.0)
+        left, right = block if block is not None else (0, strip_w - 1)
         rows.append(((left + right) // 2, (y0 + y1) // 2))
 
     return rows

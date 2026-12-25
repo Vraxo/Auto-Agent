@@ -61,20 +61,24 @@ def drawer_frame() -> np.ndarray:
     return frame
 
 
-def add_account(frame: np.ndarray, top: int, avatar) -> None:
+def add_account(frame: np.ndarray, top: int, avatar, *, selected: bool = False) -> None:
     """Draw one account row: 70 px avatar, name and phone to its right."""
+    if selected:
+        frame[top : top + 70, :] = 226  # Telegram's subtle "current account" fill
     frame[top : top + 70, 30:100] = avatar
     frame[top + 15 : top + 25, 130:300] = 60  # name
     frame[top + 45 : top + 55, 130:260] = 90  # phone
 
 
-def switcher_frame(avatars=((200, 60, 60), (60, 140, 60), (60, 60, 200))) -> np.ndarray:
+def switcher_frame(
+    avatars=((200, 60, 60), (60, 140, 60), (60, 60, 200)), top: int = 160
+) -> np.ndarray:
     """Switcher open: chevron flipped up, then one row per account."""
     frame = blank((250, 250, 250))
     paste(frame, asset("chevron_button.png")[::-1], 100, 60)
     frame[140, :] = 240  # divider under the drawer header
     for offset, avatar in enumerate(avatars):
-        add_account(frame, 160 + 100 * offset, avatar)
+        add_account(frame, top + 100 * offset, avatar, selected=offset == 0)
     return frame
 
 
@@ -347,3 +351,10 @@ def test_account_step_can_pick_another_row(desktop, monkeypatch) -> None:
     clicks, _frame = run_account_step(desktop, monkeypatch, switcher_frame(), index=2)
     ((_cx, cy),) = clicks
     assert 260 <= cy <= 330, clicks  # the second row
+
+
+def test_account_step_skips_the_selected_row_highlight(desktop, monkeypatch) -> None:
+    """The active account row is a subtle full-width band: it is still row 1."""
+    clicks, _frame = run_account_step(desktop, monkeypatch, switcher_frame())
+    ((_cx, cy),) = clicks
+    assert 160 <= cy <= 230, clicks
