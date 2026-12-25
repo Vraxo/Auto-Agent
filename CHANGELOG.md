@@ -4,6 +4,56 @@ All notable changes to this project are documented here. The format loosely
 follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.0]
+
+### Fixed
+
+* **The second account was opened instead of the first.** The account detector
+  looked for a single avatar-shaped blob; an avatar that is a *photo* (many light
+  and dark patches, so the morphological opening split it into fragments) or
+  otherwise not one solid blob was rejected, its row disappeared from the
+  candidate list, and the **next** row — account 2 — was clicked. Rows are now
+  found as bands of foreground separated by the panel background, so a row is
+  identified by its extent (avatar + name + phone) rather than by one blob's
+  geometry.
+* The account search region now starts a little above the chevron and reaches
+  past it, so the first row's avatar can no longer be clipped out of the region.
+
+### Added
+
+* `--account N` / `TG_ACCOUNT` — which account row to open, counting from the top
+  (default `1`). The step reports what it did: `clicked account 1 of 3 at
+  (64,195)`. Asking for a row that is not in the list fails the step instead of
+  silently clicking a neighbour.
+* `detectors.find_account_rows()` and `find_account_in_roi(roi, index)`;
+  `telegram_steps.account_target(index)` builds the matching target (the existing
+  `ACCOUNT_TARGET` and `find_first_account_in_roi` remain as aliases).
+
+## [1.2.1]
+
+### Fixed
+
+* **An unrecognized window is no longer reported as success.** `unlock` used to
+  log `neither passcode screen nor main UI recognized` with status `ok` and let
+  the recipe click the menu button on whatever was on screen. It now fails, and
+  because the failure is fatal the run stops after the unlock step:
+  `neither the passcode screen nor the main UI was recognized in 6s — stopping
+  instead of clicking blind (run with --debug for a screenshot of the window)`.
+* **A wrong passcode stops the run too** (it is a fatal failure now), instead of
+  continuing to click through a window that is still locked.
+* `--debug` now saves a screenshot of the unrecognized window
+  (`debug/<timestamp>_unlock-unknown.png`) and logs its UI Automation tree, so the
+  next report shows what the detectors were looking at.
+
+### Added
+
+* `StepResult(fatal=True)` — a failure that aborts the workflow even for an
+  optional step, for outcomes that make the rest of the recipe meaningless.
+* `--doctor` gained a **window state** check: while Telegram is open it says
+  whether the window currently looks like the passcode screen, the main UI, or
+  neither (with the frame size and mean brightness), and saves the frame in debug
+  mode. That is the fastest way to answer "why did the unlock give up?".
+
 ## [1.2.0]
 
 A generality pass: the app-specific actions became reusable, composable pieces.

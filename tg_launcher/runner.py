@@ -40,6 +40,10 @@ class StepResult:
 
     ok: bool
     detail: str = ""
+    #: Abort the workflow even when the step is optional. Use it for outcomes
+    #: that make the rest of the recipe meaningless — an unrecognized screen,
+    #: a wrong passcode — because the following steps would click blind.
+    fatal: bool = False
 
     def __bool__(self) -> bool:
         return self.ok
@@ -124,6 +128,7 @@ def run_steps(
 
     Optional steps that fail are reported as ``skipped`` and do not abort the
     run, which is how a best-effort unlock step coexists with mandatory clicks.
+    A failure marked ``fatal`` stops the run even for an optional step.
     """
     started = time.perf_counter()
     outcomes: list[StepOutcome] = []
@@ -150,7 +155,7 @@ def run_steps(
         elapsed_ms = (time.perf_counter() - step_started) * 1000
         if result.ok:
             status: StepStatus = "ok"
-        elif step.required:
+        elif step.required or result.fatal:
             status = "failed"
         else:
             status = "skipped"
@@ -165,6 +170,8 @@ def run_steps(
             log.info("[%s] %s (%.0f ms%s)%s", step.name, label, elapsed_ms, retries, detail)
 
         if status == "failed":
+            if result.fatal and not step.required:
+                log.error("[%s] stopping: %s", step.name, result.detail or "fatal failure")
             break
 
     total_ms = (time.perf_counter() - started) * 1000

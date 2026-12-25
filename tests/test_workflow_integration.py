@@ -61,13 +61,20 @@ def drawer_frame() -> np.ndarray:
     return frame
 
 
-def switcher_frame() -> np.ndarray:
-    """Switcher open: chevron flipped up, plus the first account row."""
+def add_account(frame: np.ndarray, top: int, avatar) -> None:
+    """Draw one account row: 70 px avatar, name and phone to its right."""
+    frame[top : top + 70, 30:100] = avatar
+    frame[top + 15 : top + 25, 130:300] = 60  # name
+    frame[top + 45 : top + 55, 130:260] = 90  # phone
+
+
+def switcher_frame(avatars=((200, 60, 60), (60, 140, 60), (60, 60, 200))) -> np.ndarray:
+    """Switcher open: chevron flipped up, then one row per account."""
     frame = blank((250, 250, 250))
     paste(frame, asset("chevron_button.png")[::-1], 100, 60)
     frame[140, :] = 240  # divider under the drawer header
-    frame[160:230, 30:100] = (200, 60, 60)  # first account avatar
-    frame[175:185, 130:300] = 60
+    for offset, avatar in enumerate(avatars):
+        add_account(frame, 160 + 100 * offset, avatar)
     return frame
 
 
@@ -249,3 +256,94 @@ def test_full_telegram_recipe_includes_unlock(desktop, automation, monkeypatch) 
         "chevron",
         "first_account",
     ]
+
+
+def test_unrecognized_window_stops_the_recipe(desktop, automation, monkeypatch) -> None:
+    """Neither screen recognized: stop instead of clicking blind.
+
+    This is the "an update dialog / a login screen we do not know" case. The
+    unlock step used to report success here and the recipe went on to click the
+    menu button on whatever happened to be on screen.
+    """
+    configure(step_timeout=1.0, launch_timeout=1.0, poll_interval=0.01, unlock_timeout_warm=0.05)
+
+    workflow_module = importlib.import_module("tg_launcher.workflow")
+    capture = importlib.import_module("tg_launcher.capture")
+    monkeypatch.setattr(workflow_module, "is_running", lambda executable: True)
+    monkeypatch.setattr(workflow_module, "get_pids", lambda executable, **kwargs: {desktop.pid})
+    # A dark window that is neither the passcode screen nor the chat list.
+    monkeypatch.setattr(capture, "grab_client_rgb", lambda hwnd, **kwargs: blank((12, 12, 12)))
+
+    telegram = importlib.import_module("tg_launcher.telegram")
+    report = telegram.build_workflow().execute()
+
+    assert report.ok is False
+    assert [outcome.name for outcome in report.outcomes] == ["unlock"]
+    assert report.outcomes[0].status == "failed"
+    assert "stopping" in report.outcomes[0].detail
+    assert automation.sent_keys == []  # nothing typed into an unknown window
+    assert desktop.clicks == []  # and nothing clicked
+
+
+def run_account_step(
+    desktop, monkeypatch, frame: np.ndarray, index: int = 1
+) -> tuple[list, np.ndarray]:
+    """Click the account row of ``frame`` through the real target and return clicks."""
+    configure(step_timeout=1.0, poll_interval=0.01)
+    workflow_module = importlib.import_module("tg_launcher.workflow")
+    capture = importlib.import_module("tg_launcher.capture")
+
+    monkeypatch.setattr(workflow_module, "is_running", lambda executable: True)
+    monkeypatch.setattr(workflow_module, "get_pids", lambda executable, **kwargs: {desktop.pid})
+    monkeypatch.setattr(capture, "grab_client_rgb", lambda hwnd, **kwargs: frame)
+
+    ctx = workflow_module.ensure_app_ready(
+        workflow_module.AppSpec(
+            executable="Telegram.exe",
+            launcher_name="Telegram",
+            title_match=lambda title: title == "Telegram",
+        ),
+        timeout=1.0,
+    )
+    assert ctx is not None
+    # The account target is anchored on the chevron click, as in the real recipe.
+    chevron_h, chevron_w = asset("chevron_button.png").shape[:2]
+    ctx.last_click = (100 + chevron_w // 2, 60 + chevron_h // 2)
+
+    step = importlib.import_module("tg_launcher.workflow").click(tg.account_target(index))
+    report = run_steps(ctx, [step])
+    assert report.ok, report.summary()
+    origin_x, origin_y = desktop.origin
+    return [(x - origin_x, y - origin_y) for x, y in desktop.clicks], frame
+
+
+def test_account_step_opens_the_first_of_several_accounts(desktop, monkeypatch) -> None:
+    """The reported bug: the second account was opened instead of the first."""
+    clicks, _frame = run_account_step(desktop, monkeypatch, switcher_frame())
+    ((cx, cy),) = clicks
+    assert 30 <= cx <= 100, clicks  # on the first avatar
+    assert 160 <= cy <= 230, clicks  # ...of the first row, not the second
+
+
+def photo_avatar(size: int = 70) -> np.ndarray:
+    """A photo-like avatar: patches of light and dark, not one solid blob."""
+    avatar = np.full((size, size, 3), 210, dtype=np.uint8)
+    avatar[::7] = 60
+    avatar[:, ::7] = 60
+    avatar[0:20, 0:20] = 250
+    return avatar
+
+
+def test_account_step_keeps_a_row_whose_avatar_is_a_photo(desktop, monkeypatch) -> None:
+    """A photo avatar used to hide its row, shifting the click to account 2."""
+    frame = switcher_frame(avatars=(photo_avatar(), (60, 140, 60), (60, 60, 200)))
+    clicks, _frame = run_account_step(desktop, monkeypatch, frame)
+    ((cx, cy),) = clicks
+    assert 30 <= cx <= 100, clicks  # on the first avatar
+    assert 160 <= cy <= 230, clicks  # the first row, not the second
+
+
+def test_account_step_can_pick_another_row(desktop, monkeypatch) -> None:
+    clicks, _frame = run_account_step(desktop, monkeypatch, switcher_frame(), index=2)
+    ((_cx, cy),) = clicks
+    assert 260 <= cy <= 330, clicks  # the second row

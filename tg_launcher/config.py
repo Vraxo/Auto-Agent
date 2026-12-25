@@ -11,6 +11,7 @@ Environment variable         Meaning
 ``TG_LAUNCH_TIMEOUT``        Seconds to wait for the app window
 ``TG_STEP_TIMEOUT``          Default timeout for a visual click step
 ``TG_UNLOCK_TIMEOUT``        Seconds to wait for lock screen / main UI
+``TG_ACCOUNT``               Which account row to open (1 = first, default)
 ``TG_MATCH_THRESHOLD``       Template match score in ``[0, 1]``
 ``TG_POLL_INTERVAL``         Seconds between screenshots while waiting
 ``TG_DEBUG_DIR``             Where debug artifacts are written
@@ -62,6 +63,28 @@ def _env_float(
     return value
 
 
+def _env_int(
+    env: Mapping[str, str],
+    key: str,
+    default: int,
+    *,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> int:
+    raw = env.get(key)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    if minimum is not None and value < minimum:
+        return default
+    if maximum is not None and value > maximum:
+        return default
+    return value
+
+
 def _env_path(env: Mapping[str, str], key: str, default: Path) -> Path:
     raw = env.get(key)
     if raw is None or not raw.strip():
@@ -97,6 +120,9 @@ class Settings:
     unlock_timeout_after_launch: float = 6.0
     unlock_timeout_warm: float = 2.5
 
+    #: Which account row to open, counting from the top (1 = first).
+    account_index: int = 1
+
     match_threshold: float = 0.55
     min_template_std: float = 3.0
     poll_interval: float = 0.05
@@ -119,6 +145,7 @@ class Settings:
             launch_timeout=_env_float(env, "TG_LAUNCH_TIMEOUT", 12.0, minimum=0.1),
             step_timeout=_env_float(env, "TG_STEP_TIMEOUT", 4.0, minimum=0.1),
             unlock_timeout=_env_float(env, "TG_UNLOCK_TIMEOUT", 6.0, minimum=0.1),
+            account_index=_env_int(env, "TG_ACCOUNT", 1, minimum=1, maximum=99),
             match_threshold=_env_float(env, "TG_MATCH_THRESHOLD", 0.55, minimum=0.0, maximum=1.0),
             poll_interval=_env_float(env, "TG_POLL_INTERVAL", 0.05, minimum=0.01),
             start_menu_programs=default_start_menu_programs(env),

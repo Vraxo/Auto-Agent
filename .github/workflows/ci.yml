@@ -36,7 +36,7 @@ jobs:
       - name: Surface type errors
         if: failure()
         shell: bash
-        run: tail -n 40 mypy.log | while IFS= read -r line; do echo "::error title=mypy::$line"; done
+        run: tail -n 40 mypy.log | sed 's/^/::error title=mypy::/' || true
 
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python }})
@@ -62,12 +62,8 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          grep -E "^(FAILED|ERROR)" pytest.log | head -40 | while IFS= read -r line; do
-            echo "::error title=pytest::$line"
-          done
-          tail -n 60 pytest.log | while IFS= read -r line; do
-            echo "::error title=pytest log::$line"
-          done
+          grep -E "^(FAILED|ERROR)" pytest.log | head -40 | sed 's/^/::error title=pytest::/' || true
+          tail -n 60 pytest.log | sed 's/^/::error title=pytest log::/' || true
 
   package:
     name: build wheel

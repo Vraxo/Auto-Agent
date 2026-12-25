@@ -151,13 +151,33 @@ def wait_and_unlock(
     return UNKNOWN
 
 
-#: Outcome code -> (step ok?, human-readable detail).
-OUTCOME_MESSAGES: dict[str, tuple[bool, str]] = {
-    UNLOCKED: (True, "entered passcode, lock screen cleared"),
-    ALREADY_UNLOCKED: (True, "already unlocked (main UI visible)"),
-    PIN_FAILED: (False, "passcode entered but lock screen still visible"),
-    FOREGROUND_FAILED: (False, "could not focus the window to type the passcode"),
+@dataclass(frozen=True)
+class UnlockOutcome:
+    """How to report one :func:`wait_and_unlock` result."""
+
+    ok: bool
+    message: str = ""
+    #: Whether the rest of the recipe is pointless after this result.
+    fatal: bool = False
+
+
+#: Outcome code -> report. ``UNKNOWN`` is reported by the step itself.
+OUTCOMES: dict[str, UnlockOutcome] = {
+    UNLOCKED: UnlockOutcome(True, "entered passcode, lock screen cleared"),
+    ALREADY_UNLOCKED: UnlockOutcome(True, "already unlocked (main UI visible)"),
+    # The app is visibly locked: clicking the menu next could only go wrong.
+    PIN_FAILED: UnlockOutcome(
+        False, "passcode typed but the lock screen is still visible — check TG_PASSCODE", True
+    ),
+    # Clicking can still bring the window forward, so let the recipe continue.
+    FOREGROUND_FAILED: UnlockOutcome(False, "could not focus the window to type the passcode"),
 }
+
+#: Reported when the window matched neither screen: never a success.
+UNKNOWN_DETAIL = (
+    "neither the passcode screen nor the main UI was recognized in {seconds:.0f}s — "
+    "stopping instead of clicking blind (run with --debug for a screenshot of the window)"
+)
 
 
 def unlock_step(
@@ -199,13 +219,14 @@ def unlock_step(
             effective = settings.unlock_timeout_warm
 
         outcome = wait_and_unlock(ctx.hwnd, effective, screen=screen, io=io, passcode=passcode)
-        if outcome in OUTCOME_MESSAGES:
-            ok, message = OUTCOME_MESSAGES[outcome]
-            return StepResult(ok, message)
+        known = OUTCOMES.get(outcome)
+        if known is not None:
+            return StepResult(known.ok, known.message, fatal=known.fatal)
 
+        # Nothing matched: we do not know what is on screen, so do not guess.
         if screen.on_unknown is not None:
             screen.on_unknown(ctx.hwnd)
-        return StepResult(True, "neither passcode screen nor main UI recognized")
+        return StepResult(False, UNKNOWN_DETAIL.format(seconds=effective), fatal=True)
 
     return Step(name, fn, required=required, retries=retries)
 
@@ -213,12 +234,14 @@ def unlock_step(
 __all__ = [
     "ALREADY_UNLOCKED",
     "FOREGROUND_FAILED",
-    "OUTCOME_MESSAGES",
+    "OUTCOMES",
     "PIN_FAILED",
     "UNKNOWN",
+    "UNKNOWN_DETAIL",
     "UNLOCKED",
     "PasscodeScreen",
     "UnlockIO",
+    "UnlockOutcome",
     "default_io",
     "enter_passcode",
     "is_locked",

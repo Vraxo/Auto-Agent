@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import cv2
 import numpy as np
 
 from .geometry import aspect_ratio, col_extent, fill_ratio, row_bands
@@ -138,92 +137,118 @@ def lock_screen_in_array(
 _MIN_ACCOUNT_ROI_H = 60
 _MIN_ACCOUNT_ROI_W = 120
 _DIVIDER_SCAN_ROWS = 140
-_MIN_AVATAR_SIZE = 20
-_MAX_AVATAR_SIZE = 130
-_MIN_AVATAR_AREA = 200
-_MIN_AVATAR_ASPECT = 0.55
-_MAX_AVATAR_ASPECT = 1.8
-#: Avatars are left-aligned: ignore blobs further right than this share of width.
+#: Avatars are left-aligned: only this left strip is used to find rows.
 _MAX_AVATAR_CX_RATIO = 0.38
 _MIN_AVATAR_CX_LIMIT = 120
+_MIN_ROW_HEIGHT = 18
+_MAX_ROW_HEIGHT = 170
+#: Gap (in rows) that still belongs to one account row: the gap between a name
+#: and a phone line, but smaller than the padding *between* two accounts.
+_MIN_ROW_GAP = 16
+_FOREGROUND_DELTA = 20
 
 
-def find_first_account_in_roi(
+def _runs(flags: np.ndarray, *, min_gap: int = 0) -> list[tuple[int, int]]:
+    """Inclusive ``(start, end)`` of each run of true values, merging gaps."""
+    runs: list[tuple[int, int]] = []
+    for index in np.flatnonzero(flags):
+        position = int(index)
+        if runs and position - runs[-1][1] <= min_gap + 1:
+            runs[-1] = (runs[-1][0], position)
+        else:
+            runs.append((position, position))
+    return runs
+
+
+def _find_divider(diff: np.ndarray) -> int | None:
+    """Y of the subtle full-width divider under the panel header, if present."""
+    for y in range(4, min(diff.shape[0] - 4, _DIVIDER_SCAN_ROWS)):
+        row = diff[y]
+        if float(np.mean(row >= 5)) >= 0.70 and float(np.mean(row >= 30)) < 0.30:
+            return y
+    return None
+
+
+def find_account_rows(
     roi: np.ndarray,
     *,
     max_avatar_cx_ratio: float = _MAX_AVATAR_CX_RATIO,
-    min_avatar_size: int = _MIN_AVATAR_SIZE,
-    max_avatar_size: int = _MAX_AVATAR_SIZE,
-    min_avatar_area: int = _MIN_AVATAR_AREA,
-) -> tuple[int, int] | None:
-    """Locate the first account row in the account-switcher ROI below the chevron.
+    min_row_height: int = _MIN_ROW_HEIGHT,
+    max_row_height: int = _MAX_ROW_HEIGHT,
+    min_gap: int = _MIN_ROW_GAP,
+) -> list[tuple[int, int]]:
+    """Click point of every account row in the switcher, top to bottom.
 
-    Returns click coordinates ``(x, y)`` in ROI space, or ``None``.
-
-    Strategy:
-      1. Estimate panel background (median colour).
-      2. Find the subtle horizontal divider line under the header.
-      3. Mask foreground, remove thin lines/strokes with morphological opening
-         (so the divider and text cannot attach to the avatar).
-      4. Connected components -> pick the topmost avatar-like blob (roughly
-         square, on the left side of the panel, below the divider).
+    Rows are found as bands of foreground separated by background, which is more
+    forgiving than looking for an avatar-shaped blob: an avatar that is a photo,
+    a logo or simply a light colour still leaves a row behind (the name and phone
+    are in the same band). The old blob detector skipped such a row and clicked
+    the account *below* it — i.e. the second one.
     """
     if roi.ndim != 3 or roi.shape[2] < 3:
-        return None
+        return []
     roi_h, roi_w = roi.shape[:2]
     if roi_h < _MIN_ACCOUNT_ROI_H or roi_w < _MIN_ACCOUNT_ROI_W:
-        return None
+        return []
 
     bg = np.median(roi.reshape(-1, 3), axis=0).astype(np.int16)
     diff = np.abs(roi.astype(np.int16) - bg).max(axis=2)
 
-    # 1. Divider: a nearly full-width, subtle horizontal line near the top.
-    divider_y = None
-    for y in range(4, min(roi_h - 4, _DIVIDER_SCAN_ROWS)):
-        row = diff[y]
-        if float(np.mean(row >= 5)) >= 0.70 and float(np.mean(row >= 30)) < 0.30:
-            divider_y = y
-            break
-
+    divider_y = _find_divider(diff)
     search_top = (divider_y + 3) if divider_y is not None else 0
 
-    # 2. Foreground mask + opening to strip thin strokes.
-    mask = (diff > 20).astype(np.uint8) * 255
-    opened = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    strip_w = min(roi_w, max(_MIN_AVATAR_CX_LIMIT, round(roi_w * max_avatar_cx_ratio)))
+    strip = diff[:, :strip_w] > _FOREGROUND_DELTA
+    content = strip.sum(axis=1) >= max(3, round(0.05 * strip_w))
 
-    count, _labels, stats, centroids = cv2.connectedComponentsWithStats(opened, connectivity=8)
+    rows: list[tuple[int, int]] = []
+    for y0, y1 in _runs(content, min_gap=min_gap):
+        if y1 < search_top:
+            continue
+        y0 = max(y0, search_top)
+        if not (min_row_height <= y1 - y0 + 1 <= max_row_height):
+            continue
 
-    max_cx = max(_MIN_AVATAR_CX_LIMIT, round(roi_w * max_avatar_cx_ratio))
-    candidates: list[tuple[float, float]] = []
-    for i in range(1, count):
-        _x, y, w, h, area = stats[i]
-        cx, cy = centroids[i]
-        if cy < search_top:
+        columns = np.flatnonzero(strip[y0 : y1 + 1].any(axis=0))
+        if columns.size == 0:
             continue
-        if cx > max_cx:  # avatars live on the left side of the drawer
-            continue
-        if not (min_avatar_size <= w <= max_avatar_size):
-            continue
-        if not (min_avatar_size <= h <= max_avatar_size):
-            continue
-        if not (_MIN_AVATAR_ASPECT <= w / h <= _MAX_AVATAR_ASPECT):
-            continue
-        if area < min_avatar_area:
-            continue
-        candidates.append((float(cy), float(cx)))
 
-    if not candidates:
+        # The avatar is the leftmost block of columns; faint columns inside a
+        # photo avatar are tolerated, the gap before the name is not.
+        left = int(columns[0])
+        right = left
+        for column in columns[1:]:
+            if int(column) - right > 3:
+                break
+            right = int(column)
+        rows.append(((left + right) // 2, (y0 + y1) // 2))
+
+    return rows
+
+
+def find_account_in_roi(
+    roi: np.ndarray,
+    index: int = 1,
+    **kwargs: float | int,
+) -> tuple[int, int] | None:
+    """Click point of the ``index``-th account row (``1`` = topmost)."""
+    rows = find_account_rows(roi, **kwargs)  # type: ignore[arg-type]
+    if not 1 <= index <= len(rows):
         return None
+    return rows[index - 1]
 
-    candidates.sort(key=lambda item: (item[0], item[1]))
-    cy, cx = candidates[0]
-    return round(cx), round(cy)
+
+def find_first_account_in_roi(roi: np.ndarray, **kwargs: float | int) -> tuple[int, int] | None:
+    """Click point of the topmost account row (compatibility wrapper)."""
+    return find_account_in_roi(roi, 1, **kwargs)
 
 
 __all__ = [
     "DEFAULT_LOCK_SCREEN_STYLE",
     "LockScreenStyle",
     "accent_mask",
+    "find_account_in_roi",
+    "find_account_rows",
     "find_first_account_in_roi",
     "lock_screen_in_array",
 ]

@@ -172,6 +172,14 @@ def test_unlock_step_reports_failure() -> None:
     result = step.fn(Context(hwnd=1))
     assert result.ok is False
     assert "still visible" in result.detail
+    assert result.fatal is True  # a locked app cannot be clicked through
+
+
+def test_successful_outcomes_are_not_fatal() -> None:
+    for locked in (True, False):
+        step = unlock_step("unlock", SCREEN, io=FakeIO(locked=locked).as_io(), passcode="1234")
+        result = step.fn(Context(hwnd=1))
+        assert (result.ok, result.fatal) == (True, False)
 
 
 def test_unlock_step_dry_run_detects_only() -> None:
@@ -202,12 +210,16 @@ def test_unlock_step_uses_launch_timeout_when_launched(monkeypatch) -> None:
     assert seen == [1.5, 9.0, 0.5]
 
 
-def test_unlock_step_calls_the_unknown_hook(monkeypatch) -> None:
+def test_unrecognized_screen_is_fatal(monkeypatch) -> None:
+    """The bug this guards: reporting "ok" and then clicking blind."""
     calls: list[int] = []
     screen = PasscodeScreen(detector=lambda frame: False, on_unknown=calls.append)
     monkeypatch.setattr(unlock, "wait_and_unlock", lambda hwnd, timeout, **kwargs: UNKNOWN)
     step = unlock_step("unlock", screen, io=FakeIO().as_io())
     result = step.fn(Context(hwnd=7))
-    assert result.ok is True
-    assert "neither passcode screen" in result.detail
-    assert calls == [7]
+
+    assert result.ok is False
+    assert result.fatal is True
+    assert "neither the passcode screen nor the main UI" in result.detail
+    assert "stopping" in result.detail
+    assert calls == [7]  # the debug hook still saw the window

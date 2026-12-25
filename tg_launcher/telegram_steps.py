@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .detectors import find_first_account_in_roi
+from .detectors import find_account_rows
 from .geometry import clamp_rect
 from .steps import (
     ClickTarget,
@@ -41,7 +41,7 @@ CHEVRON_UP = TemplateSpec("chevron_button.png", flip_y=True, state="open")
 MENU_REGION = max_size_rect(_MENU_MAX_W, _MENU_MAX_H)
 DRAWER_REGION = fixed_rect(0, 0, _DRAWER_SEARCH_W, _DRAWER_SEARCH_H)
 CHEVRON_ANCHOR_REGION = anchored_rect(-140, -140, 500, 500)
-ACCOUNT_ANCHOR_REGION = anchored_rect(-450, 10, 0, 350)
+ACCOUNT_ANCHOR_REGION = anchored_rect(-450, -12, 260, 380)
 
 REQUIRED_TEMPLATES = (MENU_BUTTON.name, CHEVRON.name)
 
@@ -108,18 +108,59 @@ CHEVRON_TARGET = ClickTarget(
     fail_message="chevron_button.png not found",
 )
 
-ACCOUNT_TARGET = ClickTarget(
-    name="first_account",
-    probes=(detect(ACCOUNT_ANCHOR_REGION, find_first_account_in_roi, min_w=120, min_h=60),),
-    timeout=None,
-    click_duration=0.25,
-    settle=0.12,
-    needs_anchor=True,
-    anchor_error="no anchor from chevron click",
-    fail_message="first account row not detected",
-    success_message=lambda d: f"clicked ({d.cx},{d.cy})",
-    on_fail=_save_account_roi,
-)
+
+class AccountPicker:
+    """Detector that clicks one account row and remembers how many it saw.
+
+    ``index`` is 1-based and counts from the top of the switcher, so the default
+    picks the first account no matter how many are in the list. If the index is
+    not there (fewer accounts than asked for) the probe simply does not match
+    instead of silently clicking a neighbour.
+    """
+
+    __slots__ = ("index", "rows")
+
+    def __init__(self, index: int = 1) -> None:
+        self.index = max(1, index)
+        self.rows = 0
+
+    def __call__(self, roi) -> tuple[int, int] | None:
+        rows = find_account_rows(roi)
+        self.rows = len(rows)
+        if self.index > len(rows):
+            return None
+        return rows[self.index - 1]
+
+
+def account_target(index: int = 1) -> ClickTarget:
+    """Target that clicks the ``index``-th account row (1 = topmost)."""
+    picker = AccountPicker(index)
+
+    def success(detection) -> str:
+        if picker.rows:
+            return f"clicked account {index} of {picker.rows} at ({detection.cx},{detection.cy})"
+        return f"clicked ({detection.cx},{detection.cy})"
+
+    return ClickTarget(
+        name="first_account" if index == 1 else f"account_{index}",
+        probes=(detect(ACCOUNT_ANCHOR_REGION, picker, min_w=120, min_h=60),),
+        timeout=None,
+        click_duration=0.25,
+        settle=0.12,
+        needs_anchor=True,
+        anchor_error="no anchor from chevron click",
+        fail_message=(
+            "first account row not detected"
+            if index == 1
+            else f"account row {index} not detected (not that many accounts in the switcher)"
+        ),
+        success_message=success,
+        on_fail=_save_account_roi,
+    )
+
+
+#: The default target: the first (topmost) account row.
+ACCOUNT_TARGET = account_target()
 
 
 __all__ = [
@@ -127,6 +168,8 @@ __all__ = [
     "CHEVRON_TARGET",
     "MATCHER",
     "MENU_TARGET",
+    "AccountPicker",
+    "account_target",
     "is_main_ui_visible",
     "missing_templates",
 ]

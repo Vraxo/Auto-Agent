@@ -7,6 +7,8 @@ from tg_launcher.detectors import (
     DEFAULT_LOCK_SCREEN_STYLE,
     LockScreenStyle,
     accent_mask,
+    find_account_in_roi,
+    find_account_rows,
     find_first_account_in_roi,
     lock_screen_in_array,
 )
@@ -100,6 +102,77 @@ def test_find_first_account_ignores_right_side_blobs() -> None:
     panel = np.full((350, 450, 3), 255, dtype=np.uint8)
     panel[100:170, 320:390] = (200, 60, 60)  # avatar-like blob far right
     assert find_first_account_in_roi(panel) is None
+
+
+def multi_account_panel(avatar_colors) -> np.ndarray:
+    """A switcher with one row per avatar colour, 70 px avatars, 30 px gaps."""
+    panel = np.full((350, 450, 3), 255, dtype=np.uint8)
+    panel[40, :] = 240  # header divider
+    top = 80
+    for color in avatar_colors:
+        panel[top : top + 70, 30:100] = color  # avatar
+        panel[top + 15 : top + 25, 130:300] = 60  # name
+        panel[top + 40 : top + 50, 130:260] = 90  # phone
+        top += 100
+    return panel
+
+
+def test_find_account_rows_lists_every_row() -> None:
+    panel = multi_account_panel([(200, 60, 60), (60, 160, 60), (60, 60, 200)])
+    rows = find_account_rows(panel)
+
+    assert len(rows) == 3
+    # Top to bottom, each click point inside its own row.
+    for row, expected_top in zip(rows, (80, 180, 280), strict=True):
+        cx, cy = row
+        assert 30 <= cx <= 100
+        assert expected_top + 20 <= cy <= expected_top + 70
+    assert rows == sorted(rows, key=lambda point: point[1])
+
+
+def photo_avatar(size: int = 70) -> np.ndarray:
+    """A photo-like avatar: many light and dark patches, not one solid blob."""
+    avatar = np.full((size, size, 3), 210, dtype=np.uint8)
+    avatar[::7] = 60  # horizontal strokes
+    avatar[:, ::7] = 60  # vertical strokes
+    avatar[0:20, 0:20] = 250  # a bright corner, close to the panel background
+    return avatar
+
+
+def test_find_account_rows_keeps_a_row_with_a_photo_avatar() -> None:
+    """Regression: a photo avatar splits into fragments, and the old blob
+    detector dropped its row — so the recipe clicked the *next* account."""
+    panel = multi_account_panel([(60, 160, 60), (60, 60, 200)])
+    panel[80:150, 30:100] = photo_avatar()
+
+    rows = find_account_rows(panel)
+
+    assert len(rows) == 2
+    assert rows[0][1] == pytest.approx(115, abs=5)  # the photo row, not the next one
+    assert 30 <= rows[0][0] <= 100
+
+
+def test_find_account_rows_needs_content_in_the_left_strip() -> None:
+    panel = np.full((350, 450, 3), 255, dtype=np.uint8)
+    panel[100:170, 320:390] = (200, 60, 60)  # nothing where avatars live
+    assert find_account_rows(panel) == []
+
+
+def test_find_account_in_roi_selects_by_index() -> None:
+    panel = multi_account_panel([(200, 60, 60), (60, 160, 60), (60, 60, 200)])
+
+    first = find_account_in_roi(panel, 1)
+    third = find_account_in_roi(panel, 3)
+    assert first is not None and third is not None
+    assert first[1] == pytest.approx(115, abs=20)
+    assert third[1] == pytest.approx(315, abs=20)
+    assert find_account_in_roi(panel, 4) is None
+    assert find_account_in_roi(panel, 0) is None
+
+
+def test_find_first_account_is_the_first_row() -> None:
+    panel = multi_account_panel([(200, 60, 60), (60, 160, 60)])
+    assert find_first_account_in_roi(panel) == find_account_in_roi(panel, 1)
 
 
 def test_find_first_account_rejects_small_or_empty_roi() -> None:

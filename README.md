@@ -60,6 +60,7 @@ tg-launcher -v --debug                # verbose logs + screenshots of failed mat
 | `--list-steps` | print the steps of the recipe and exit |
 | `--debug` | debug logging **and** PNGs of frames that failed to match |
 | `-v/--verbose`, `-q/--quiet` | log level |
+| `--account N` | which account row to open, counting from the top (default `1`) |
 | `--passcode PIN` | Telegram passcode (prefer `TG_PASSCODE`; the flag is visible in the process list) |
 | `--launch-timeout`, `--step-timeout`, `--unlock-timeout` | per-phase timeouts in seconds |
 | `--debug-dir PATH` | where debug artifacts go (default `./debug`) |
@@ -78,6 +79,7 @@ Everything is environment-driven, so nothing has to be edited in source:
 | `TG_LAUNCH_TIMEOUT` | `12` | seconds to wait for the app window |
 | `TG_STEP_TIMEOUT` | `4` | default timeout for a visual click step |
 | `TG_UNLOCK_TIMEOUT` | `6` | seconds to wait for lock screen / main UI |
+| `TG_ACCOUNT` | `1` | which account row to open, counting from the top |
 | `TG_MATCH_THRESHOLD` | `0.55` | template score in `[0, 1]` |
 | `TG_POLL_INTERVAL` | `0.05` | seconds between screenshots while waiting |
 | `TG_DEBUG_DIR` | `./debug` | where debug artifacts are written |
@@ -142,6 +144,12 @@ steps = [
 | `guard(name, predicate, message)` | fail early when a precondition is broken |
 | `press_keys(keys)` / `wait_seconds(n)` | keyboard and pauses (dry-run aware) |
 
+A step can also fail *fatally* (`StepResult(fatal=True)`), which stops the run even
+for an optional step. The unlock step uses that: if it sees neither the passcode
+screen nor the main UI within its timeout, it reports failure and the recipe stops
+rather than clicking a button on a window nobody has identified yet. The same goes
+for a wrong passcode.
+
 Screens are described, not coded: `PasscodeScreen` says what the passcode screen
 looks like (`detector`), which UI Automation controls it has (`uia_checks`), what
 "ready" looks like (`main_ui_detector`) and how to dump a UIA tree when neither
@@ -168,6 +176,15 @@ Windows-only imports are lazy or confined to the I/O layer, which is why the
 whole orchestration can be exercised on Linux (see *Testing*).
 
 ### Detection notes
+
+Account rows are found as *bands* of foreground separated by the panel background
+within the left strip of the switcher, so a row counts as a row whether its
+avatar is a solid colour, a photo or something very close to the panel colour —
+the name and phone are in the same band. The click point is the avatar's centre
+(or the name, if the avatar does not stand out). Rows are numbered from the top,
+which is what `--account` refers to; asking for a row that is not there fails the
+step instead of clicking a neighbour.
+
 
 * **Scale tolerance** — templates are matched at 12 scales from 0.5× to 2×, so a
   100 %/125 %/150 % display scaling does not break matching. Template padding is
@@ -200,7 +217,9 @@ Frequent causes and fixes:
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | "neither menu button nor open drawer detected" | templates predate a Telegram redesign, or the window is too small | recapture `tg_launcher/assets/menu_button.png`, keep the window ≥ 900×700 |
-| "PIN entered but lock screen still visible" | wrong passcode | set `TG_PASSCODE` |
+| "passcode typed but the lock screen is still visible" | wrong passcode | set `TG_PASSCODE` |
+| the wrong account opens | the account list is read top to bottom; the click lands on the row, not on a stored "account 1" | pick the row explicitly with `--account N` (the step log says `clicked account 1 of 3 at (x,y)`), and use `--debug` to keep the ROI it looked at (`*account_roi*.png`) |
+| "neither the passcode screen nor the main UI was recognized" | the window shows something the detectors do not know: an update dialog, a light theme, a redesigned layout, or a stale template | leave Telegram open and run `tg-launcher --doctor`: the *window state* line says whether the window looks like the passcode screen, the main UI, or neither; rerun with `--debug` to save the frame (`debug/*unlock-unknown.png`) and log its UIA tree, then recapture the templates or adjust `LockScreenStyle` |
 | "could not bring it to the foreground" | window is hung or on another virtual desktop | move it to the current desktop / restart Telegram |
 | clicks land a few pixels off | process not DPI aware | run `tg-launcher --doctor` and report the DPI line |
 

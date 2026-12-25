@@ -80,3 +80,14 @@ def test_with_overrides_returns_a_copy() -> None:
     assert changed is not settings
     assert changed.step_timeout == pytest.approx(2.0)
     assert settings.step_timeout == pytest.approx(4.0)
+
+
+def test_account_index_defaults_to_the_first_account() -> None:
+    assert Settings.from_env({}).account_index == 1
+
+
+def test_account_index_from_the_environment() -> None:
+    assert Settings.from_env({"TG_ACCOUNT": "3"}).account_index == 3
+    # Nonsense or out-of-range values fall back to the first account.
+    for raw in ("0", "-2", "two", "", "1000"):
+        assert Settings.from_env({"TG_ACCOUNT": raw}).account_index == 1

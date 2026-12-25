@@ -126,3 +126,47 @@ def test_step_logging(caplog) -> None:
     assert any("[menu] ok" in message and "clicked (1,2)" in message for message in messages)
     assert any("[chevron] FAILED" in message for message in messages)
     assert any("failed" in message.lower() for message in messages)
+
+
+def test_optional_step_failure_is_skipped_and_the_run_continues() -> None:
+    ran: list[str] = []
+
+    def boom(ctx):
+        return StepResult(False, "nope")
+
+    def after(ctx):
+        ran.append("after")
+        return StepResult(True, "")
+
+    steps = [Step("optional", boom, required=False), Step("after", after)]
+    report = run_steps(Context(hwnd=1), steps, log_steps=False)
+
+    assert [outcome.status for outcome in report.outcomes] == ["skipped", "ok"]
+    assert ran == ["after"]
+    assert report.ok is True
+
+
+def test_fatal_failure_stops_the_run_even_when_optional(caplog) -> None:
+    ran: list[str] = []
+
+    def fatal(ctx):
+        return StepResult(False, "screen not recognized", fatal=True)
+
+    def menu(ctx):
+        ran.append("menu")
+        return StepResult(True, "")
+
+    steps = [Step("unlock", fatal, required=False), Step("menu", menu)]
+    with caplog.at_level(logging.ERROR, logger="tg_launcher.runner"):
+        report = run_steps(Context(hwnd=1), steps, log_steps=True)
+
+    assert [outcome.status for outcome in report.outcomes] == ["failed"]
+    assert report.ok is False
+    assert ran == []
+    assert "stopping: screen not recognized" in caplog.text
+
+
+def test_fatal_failure_reports_the_step_name_in_the_summary() -> None:
+    steps = [Step("unlock", lambda ctx: StepResult(False, "unknown", fatal=True), required=False)]
+    report = run_steps(Context(hwnd=1), steps, log_steps=False)
+    assert report.summary().startswith("1/1 steps failed (unlock)")
