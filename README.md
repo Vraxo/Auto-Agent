@@ -221,6 +221,11 @@ fails and says so instead of clicking the row for you; `--chat-click row` is the
 explicit opt-in for that. `--list-chats` prints what the locator sees, which is the
 first thing to run if a name does not match.
 
+Without a chat name the recipe is unchanged and says so up front — `no chat
+requested: stopping after the account picker (add --chat NAME or TG_CHAT to open
+one)` — so a run that ends after `first_account` is never mistaken for a chat
+that failed to open.
+
 ### Detection notes
 
 Account rows are found as *bands* separated by the panel background inside the

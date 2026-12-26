@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format loosely
 follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [1.5.1]
+
+### Added
+
+* **A four-step run now explains itself.** Without a chat name the recipe logs
+  `no chat requested: stopping after the account picker (add --chat NAME or
+  TG_CHAT to open one)` before it starts. The previous behaviour was correct but
+  silent, so a run that stopped after `first_account` looked like the chat step
+  had failed rather than never having been asked for.
+
 ## [1.5.0]
 
 ### Added
