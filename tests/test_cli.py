@@ -230,11 +230,24 @@ def test_colour_needs_a_terminal(monkeypatch) -> None:
 
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.delenv("TG_COLOR", raising=False)
-    monkeypatch.setattr("os.name", "posix")
 
-    assert use_color(_Stream(tty=True)) is True
-    assert use_color(_Stream(tty=False)) is False
-    assert use_color(_Stream(tty=True), no_color=True) is False
+    assert use_color(_Stream(tty=True), windows=False) is True
+    assert use_color(_Stream(tty=False), windows=False) is False
+    assert use_color(_Stream(tty=True), no_color=True, windows=False) is False
+
+
+def test_an_old_windows_console_gets_no_colour(monkeypatch) -> None:
+    """Without ANSI support the escapes would show up as literal garbage."""
+    from tg_launcher.cli import use_color
+
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("TG_COLOR", raising=False)
+    for name in ("WT_SESSION", "TERM", "ANSICON"):
+        monkeypatch.delenv(name, raising=False)
+
+    assert use_color(_Stream(tty=True), windows=True) is False
+    monkeypatch.setenv("WT_SESSION", "1")
+    assert use_color(_Stream(tty=True), windows=True) is True
 
 
 def test_no_color_environment_variable_wins(monkeypatch) -> None:
@@ -243,7 +256,7 @@ def test_no_color_environment_variable_wins(monkeypatch) -> None:
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setenv("TG_COLOR", "1")
 
-    assert use_color(_Stream(tty=True)) is False
+    assert use_color(_Stream(tty=True), windows=False) is False
 
 
 def test_tg_color_forces_colour_on_or_off(monkeypatch) -> None:
@@ -251,14 +264,14 @@ def test_tg_color_forces_colour_on_or_off(monkeypatch) -> None:
 
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setenv("TG_COLOR", "1")
-    assert use_color(_Stream(tty=False)) is True  # piping to a file on purpose
+    assert use_color(_Stream(tty=False), windows=False) is True  # to a file, on purpose
 
     monkeypatch.setenv("TG_COLOR", "0")
-    assert use_color(_Stream(tty=True)) is False
+    assert use_color(_Stream(tty=True), windows=False) is False
 
+    # Nonsense means "you decide", which is the terminal question again.
     monkeypatch.setenv("TG_COLOR", "maybe")
-    monkeypatch.setattr("os.name", "posix")
-    assert use_color(_Stream(tty=True)) is True
+    assert use_color(_Stream(tty=True), windows=False) is True
 
 
 def test_no_color_flag_reaches_the_settings(monkeypatch) -> None:

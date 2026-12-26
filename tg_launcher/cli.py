@@ -44,12 +44,14 @@ def _color_requested() -> bool | None:
     return None  # nonsense falls back to "is a terminal watching?"
 
 
-def use_color(stream: object, *, no_color: bool = False) -> bool:
+def use_color(stream: object, *, no_color: bool = False, windows: bool | None = None) -> bool:
     """Decide whether the run log should be coloured.
 
     Precedence: ``--no-color`` → ``NO_COLOR`` → ``TG_COLOR`` → "is anyone
     watching a terminal?". On Windows the terminal must also be one that
-    understands ANSI escapes, which is opt-in per console.
+    understands ANSI escapes, which is opt-in per console — hence ``windows``,
+    which lets tests say which platform they mean instead of patching
+    ``os.name`` (that would turn every ``Path`` into a ``PosixPath``).
     """
     if no_color or os.environ.get("NO_COLOR") is not None:
         return False
@@ -59,7 +61,7 @@ def use_color(stream: object, *, no_color: bool = False) -> bool:
     isatty = getattr(stream, "isatty", None)
     if not callable(isatty) or not isatty():
         return False
-    if os.name != "nt":
+    if not (os.name == "nt" if windows is None else windows):
         return True
     return any(os.environ.get(name) for name in ("WT_SESSION", "TERM", "ANSICON"))
 
