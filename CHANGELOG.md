@@ -8,6 +8,18 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Changed
 
+* **The run log is one standard timed line per event.** Every line the launcher
+  writes is now `14:52:31.118  INFO   message` — local time with milliseconds, the
+  logging level, then the message — instead of a table with its own banner, window
+  line and footer shapes. A step keeps the parts that scan well inside its message
+  (`3/5  chevron  ok  0.48 s  account switcher already open`), with the name column
+  taken from the recipe and the durations right-aligned; everything that is not a
+  step (banner, window, "chat matched", footer) puts `--` in the position column, so
+  a note never reads as work that ran. Names are no longer truncated at 22
+  characters, so a failing line finally names the step that failed, the blank
+  separator line is gone, and failures no longer switch to a different format when
+  they move to stderr.
+
 * **The package is organised by feature.** `tg_launcher/` used to be one flat
   folder of 28 modules mixing pure logic, Windows I/O, recipes and the CLI; it is
   now `core/` (the shared, OS-free engine), `desktop/` (Windows automation),
@@ -20,6 +32,13 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
   (`python -m tg_launcher`, `tg-launcher`, `automate.py`),
   `from tg_launcher import launch_telegram`, the settings and the build are
   unchanged. `tests/` mirrors the new folders.
+
+### Removed
+
+* **The passcode warning on every run.**
+  `WARNING: using the built-in default Telegram passcode; set TG_PASSCODE if yours
+  differs` no longer appears in the run path; `--doctor` still reports which
+  passcode is in use.
 
 ## [1.6.0]
 

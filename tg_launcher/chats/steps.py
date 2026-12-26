@@ -16,6 +16,7 @@ import time
 from typing import Literal
 
 from tg_launcher.chats import chats
+from tg_launcher.core import logfmt
 from tg_launcher.core.config import get_settings
 from tg_launcher.core.runner import Context, Step, StepResult
 from tg_launcher.desktop import uia
@@ -106,7 +107,10 @@ def open_chat_step(
                 )
             time.sleep(interval)
 
-        log.info('chat "%s" found as "%s"', title, row.title)
+        log.info(
+            "%s",
+            logfmt.note_line("chat", f'"{title}" matched row "{logfmt.shorten(row.title)}"'),
+        )
         if click == "open" and row.action is None:
             return StepResult(
                 False,

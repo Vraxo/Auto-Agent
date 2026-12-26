@@ -103,7 +103,7 @@ class RunReport:
         return self._footer(include_label=True)
 
     def tally(self) -> str:
-        """The footer without its "done"/"failed" label (for level-styled output)."""
+        """The footer without its ``done``/``failed`` label, for a caller's own wording."""
         return self._footer(include_label=False)
 
     def _footer(self, *, include_label: bool) -> str:
@@ -195,17 +195,19 @@ def run_steps(
 
         if status == "failed":
             if result.fatal and not step.required:
-                log.error("[%s] stopping: %s", step.name, result.detail or "fatal failure")
+                log.error(
+                    "%s",
+                    logfmt.note_line("stopped", f"{step.name}: {result.detail or 'fatal failure'}"),
+                )
             break
 
     total_ms = (time.perf_counter() - started) * 1000
     report = RunReport(tuple(outcomes), total_ms)
     if log_steps:
-        log.info("%s", logfmt.blank())
         if report.ok:
             log.info("%s", report.summary())
         else:
-            # Warnings and errors go to stderr, which is all `--quiet` keeps, and
-            # the level already says "failed" — the tally need not repeat it.
-            log.error("%s", report.tally())
+            # Errors go to stderr, which is all `--quiet` keeps: the footer is the
+            # one line a failed run must show, whatever the log level.
+            log.error("%s", report.summary())
     return report

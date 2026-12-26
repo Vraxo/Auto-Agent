@@ -12,7 +12,7 @@ from typing import Any
 
 from tg_launcher import __version__
 from tg_launcher.app import recipes
-from tg_launcher.core.config import configure, configure_chat, get_settings
+from tg_launcher.core.config import configure, configure_chat
 
 log = logging.getLogger("tg_launcher")
 
@@ -25,6 +25,20 @@ EXIT_UNSUPPORTED = 3
 LOGGER_NAME = "tg_launcher"
 
 _installed_handlers: list[logging.Handler] = []
+
+
+#: ``14:52:31.118  INFO     message`` — the shape of every line of a run.
+LOG_FORMAT = "%(asctime)s  %(levelname)-7s %(message)s"
+
+
+class _RunFormatter(logging.Formatter):
+    """Standard timed-log line: local wall-clock time with milliseconds."""
+
+    default_time_format = "%H:%M:%S"
+    default_msec_format = "%s.%03d"
+
+    def __init__(self) -> None:
+        super().__init__(LOG_FORMAT)
 
 
 class _BelowWarning(logging.Filter):
@@ -70,6 +84,10 @@ def use_color(stream: object, *, no_color: bool = False, windows: bool | None = 
 def configure_logging(verbose: bool = False, quiet: bool = False) -> None:
     """Send informational output to stdout and warnings/errors to stderr.
 
+    Every line gets the same shape — ``14:52:31.118  INFO  message`` — so a run
+    reads, greps and pastes like any other log, and a failure does not switch to
+    a different format when it moves to stderr.
+
     Only the package's own logger is configured, so embedding the launcher in a
     larger program does not hijack that program's logging setup.
     """
@@ -81,14 +99,16 @@ def configure_logging(verbose: bool = False, quiet: bool = False) -> None:
         logger.removeHandler(handler)
     _installed_handlers.clear()
 
+    formatter = _RunFormatter()
+
     info_stream = logging.StreamHandler(sys.stdout)
     info_stream.setLevel(level)
     info_stream.addFilter(_BelowWarning())
-    info_stream.setFormatter(logging.Formatter("%(message)s"))
+    info_stream.setFormatter(formatter)
 
     error_stream = logging.StreamHandler(sys.stderr)
     error_stream.setLevel(logging.WARNING)
-    error_stream.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+    error_stream.setFormatter(formatter)
 
     for handler in (info_stream, error_stream):
         logger.addHandler(handler)
@@ -359,12 +379,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.list_chats:
         return _print_chats(args.app)
-
-    settings = get_settings()
-    if settings.using_default_passcode:
-        log.warning(
-            "using the built-in default Telegram passcode; set TG_PASSCODE if yours differs"
-        )
 
     try:
         workflow = recipes.build(args.app)
