@@ -129,6 +129,101 @@ def test_clicking_the_row_is_opt_in(desktop) -> None:
     assert state.clicks == [((116 + 560) // 2, (1088 + 1152) // 2)]
 
 
+#: The chat row: screen x, y, width, height of a row inside the client area.
+ROW_X, ROW_Y, ROW_W, ROW_H = 116, 100, 444, 64
+
+
+def _framed_desktop(fake_uia, *, pill: bool = True):
+    """A window whose chat row is inside the client area, plus the frame for it."""
+    import numpy as np
+
+    window = fake_uia.window(
+        children=[
+            fake_uia.control(
+                "Chats",
+                kind="ListControl",
+                bounds=fake_uia.rect(116, 90, 444, 400),
+                children=[
+                    fake_uia.control(
+                        "Baraye Azadi App",
+                        kind="ListItemControl",
+                        bounds=fake_uia.rect(ROW_X, ROW_Y, ROW_W, ROW_H),
+                    )
+                ],
+            )
+        ]
+    )
+    origin = (100, 50)  # where the fake window's client area starts
+    left, top = ROW_X - origin[0], ROW_Y - origin[1]
+    right, bottom = left + ROW_W, top + ROW_H
+    frame = np.full((700, 900, 3), (45, 42, 46), dtype=np.uint8)
+    frame[top + 6 : top + 16, left + 10 : left + 150] = (230, 230, 230)
+    centre = None
+    if pill:
+        pill_w, pill_h = 62, 22
+        x0 = right - 6 - pill_w
+        y0 = top + (bottom - top - pill_h) // 2
+        frame[y0 : y0 + pill_h, x0 : x0 + pill_w] = (161, 148, 228)
+        # the detector reports the middle of the inclusive pixel bounds
+        centre = ((2 * x0 + pill_w - 1) // 2, (2 * y0 + pill_h - 1) // 2)
+    return window, frame, centre, origin
+
+
+def test_the_pill_is_found_in_the_pixels(desktop, monkeypatch) -> None:
+    """Vision decides where to click: the drawn pill, not a computed point."""
+    state, automation = desktop
+    from tg_launcher.desktop import capture
+
+    configure(chat_timeout=0.05)
+    window, frame, centre, origin = _framed_desktop(fake_uia)
+    automation.root = window
+    monkeypatch.setattr(capture, "grab_client_rgb", lambda hwnd, **kwargs: frame)
+
+    result = run(chat_steps.open_chat_step("Baraye Azadi App"))
+
+    assert result.ok, result.detail
+    assert centre is not None
+    assert state.clicks == [(origin[0] + centre[0], origin[1] + centre[1])]
+    assert "pill found on screen" in result.detail
+    assert result.sentence == 'Opened the chat "Baraye Azadi App"'
+
+
+def test_without_a_pill_in_the_pixels_the_guess_is_used(desktop, monkeypatch) -> None:
+    """No published button and no pill on screen: fall back to where it usually is."""
+    state, automation = desktop
+    from tg_launcher.desktop import capture
+
+    configure(chat_timeout=0.05)
+    window, frame, _centre, _origin = _framed_desktop(fake_uia, pill=False)
+    automation.root = window
+    monkeypatch.setattr(capture, "grab_client_rgb", lambda hwnd, **kwargs: frame)
+
+    result = run(chat_steps.open_chat_step("Baraye Azadi App"))
+
+    assert result.ok
+    assert len(state.clicks) == 1
+    assert "nothing published, nothing seen on screen" in result.detail
+
+
+def test_a_failed_capture_falls_back_instead_of_crashing(desktop, monkeypatch) -> None:
+    _state, automation = desktop
+    from tg_launcher.desktop import capture
+
+    configure(chat_timeout=0.05)
+    window, _frame, _centre, _origin = _framed_desktop(fake_uia)
+    automation.root = window
+
+    def boom(hwnd, **kwargs):
+        raise RuntimeError("no frame today")
+
+    monkeypatch.setattr(capture, "grab_client_rgb", boom)
+
+    result = run(chat_steps.open_chat_step("Baraye Azadi App"))
+
+    assert result.ok  # the computed point still opens it
+    assert result.sentence == 'Opened the chat "Baraye Azadi App"'
+
+
 def test_a_pill_that_is_drawn_but_not_published_is_clicked(desktop) -> None:
     """The app draws the pill without exposing a control: click where it is drawn."""
     state, _ = desktop
@@ -138,7 +233,7 @@ def test_a_pill_that_is_drawn_but_not_published_is_clicked(desktop) -> None:
     assert result.ok, result.detail
     # Row 116..560 wide, 1088..1152 tall: the pill sits flush right, mid-height.
     assert state.clicks == [(541, 1120)]
-    assert "nothing published as a button" in result.detail
+    assert "nothing published, nothing seen on screen" in result.detail
     assert result.sentence == 'Opened the chat "پارسا"'
 
 

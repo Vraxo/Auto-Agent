@@ -245,6 +245,139 @@ def find_account_rows(
     return rows
 
 
+# -- chat rows -------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PillStyle:
+    """What a row's action pill looks like, seen in pixels.
+
+    A pill is a solid rounded box of the accent colour, flush right and vertically
+    centred, drawn over the row. None of that depends on the word inside it, which
+    is why this is a shape rule and not a template: the label is whatever the app
+    translated it to.
+    """
+
+    #: Only the right-hand slice of the row is searched, as a fraction of its width.
+    search_from_right: float = 0.5
+    #: Pill height, as a fraction of the row height.
+    min_height: float = 0.15
+    max_height: float = 0.45
+    #: Pill width / height. A translated label makes the pill wider, not taller.
+    min_aspect: float = 1.2
+    max_aspect: float = 4.0
+    #: A pill fills its own box; text and pictures do not.
+    min_fill: float = 0.6
+    #: How far a pixel must be from the row background to count as "not the row".
+    min_contrast: int = 40
+    #: Below these the crop cannot hold a pill at all.
+    min_row_width: int = 40
+    min_row_height: int = 12
+
+
+DEFAULT_PILL_STYLE = PillStyle()
+
+
+@dataclass(frozen=True)
+class RowPill:
+    """Where a row's action pill is, in row-local pixels."""
+
+    cx: int
+    cy: int
+    width: int
+    height: int
+    #: Share of the pill's own rectangle it fills; text scores far lower.
+    fill: float
+
+
+def row_background(row: np.ndarray, *, fraction: float = 0.5) -> np.ndarray:
+    """The row's own colour: the most common pixel on its left-hand side.
+
+    The left half holds the title and the preview, so it is mostly background;
+    taking the mode there is what lets the pill test work in any theme.
+    """
+    left = row[:, : max(1, int(row.shape[1] * fraction))].reshape(-1, row.shape[2])
+    colours, counts = np.unique(left, axis=0, return_counts=True)
+    return colours[int(counts.argmax())]
+
+
+def _components(mask: np.ndarray) -> list[tuple[int, int, int, int, int]]:
+    """4-connected components of ``mask`` as ``(x0, y0, x1, y1, area)``, left to right."""
+    h, w = mask.shape
+    seen = np.zeros((h, w), dtype=bool)
+    found: list[tuple[int, int, int, int, int]] = []
+    for start_y in range(h):
+        for start_x in range(w):
+            if seen[start_y, start_x] or not mask[start_y, start_x]:
+                continue
+            stack = [(start_y, start_x)]
+            seen[start_y, start_x] = True
+            x0 = x1 = start_x
+            y0 = y1 = start_y
+            area = 0
+            while stack:
+                y, x = stack.pop()
+                area += 1
+                x0, x1 = min(x0, x), max(x1, x)
+                y0, y1 = min(y0, y), max(y1, y)
+                for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+                    if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not seen[ny, nx]:
+                        seen[ny, nx] = True
+                        stack.append((ny, nx))
+            found.append((x0, y0, x1, y1, area))
+    return found
+
+
+def find_row_pill(
+    row: np.ndarray,
+    style: PillStyle = DEFAULT_PILL_STYLE,
+) -> RowPill | None:
+    """The action pill drawn inside one chat row, or ``None``.
+
+    ``row`` is the row's pixels (RGB). The answer is row-local: ``cx``/``cy`` is
+    the pill's centre and ``fill`` is how solidly it filled its own rectangle,
+    which is also what separates a pill from the timestamp and the preview text
+    beside it — those are strokes, not boxes.
+    """
+    if row.ndim != 3 or row.shape[2] < 3:
+        return None
+    h, w = row.shape[:2]
+    if w < style.min_row_width or h < style.min_row_height:
+        return None
+
+    background = row_background(row)
+    band_x = max(0, w - round(w * style.search_from_right))
+    band = row[:, band_x:, :]
+    contrast = np.abs(band.astype(np.int16) - background.astype(np.int16)).max(axis=2)
+    mask = contrast > style.min_contrast
+    if int(mask.sum()) < 12:
+        return None
+
+    best: tuple[tuple[float, int], RowPill] | None = None
+    for x0, y0, x1, y1, area in _components(mask):
+        pill_h = y1 - y0 + 1
+        pill_w = x1 - x0 + 1
+        if not (style.min_height * h <= pill_h <= style.max_height * h):
+            continue
+        if not (style.min_aspect <= aspect_ratio(pill_w, pill_h) <= style.max_aspect):
+            continue
+        fill = area / (pill_w * pill_h)
+        if fill < style.min_fill:
+            continue
+        # A right-aligned pill: prefer the solid one, then the one nearest the edge.
+        key = (round(fill, 2), band_x + x1)
+        candidate = RowPill(
+            cx=band_x + (x0 + x1) // 2,
+            cy=(y0 + y1) // 2,
+            width=pill_w,
+            height=pill_h,
+            fill=round(float(fill), 2),
+        )
+        if best is None or key > best[0]:
+            best = (key, candidate)
+    return best[1] if best is not None else None
+
+
 def find_account_in_roi(
     roi: np.ndarray,
     index: int = 1,
@@ -264,10 +397,15 @@ def find_first_account_in_roi(roi: np.ndarray, **kwargs: float | int) -> tuple[i
 
 __all__ = [
     "DEFAULT_LOCK_SCREEN_STYLE",
+    "DEFAULT_PILL_STYLE",
     "LockScreenStyle",
+    "PillStyle",
+    "RowPill",
     "accent_mask",
     "find_account_in_roi",
     "find_account_rows",
     "find_first_account_in_roi",
+    "find_row_pill",
     "lock_screen_in_array",
+    "row_background",
 ]
