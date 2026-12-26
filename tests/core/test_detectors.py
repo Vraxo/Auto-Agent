@@ -5,12 +5,16 @@ import pytest
 
 from tg_launcher.core.detectors import (
     DEFAULT_LOCK_SCREEN_STYLE,
+    DEFAULT_PILL_STYLE,
     LockScreenStyle,
+    PillStyle,
     accent_mask,
     find_account_in_roi,
     find_account_rows,
     find_first_account_in_roi,
+    find_row_pill,
     lock_screen_in_array,
+    row_background,
 )
 
 ACCENT = (80, 160, 245)  # Telegram blue: b>170, b-r>20, b-g>15, r/g>30
@@ -282,3 +286,119 @@ def test_find_account_rows_ignores_a_header_glyph_that_is_not_avatar_wide() -> N
         pytest.approx(244, abs=2),
         pytest.approx(334, abs=2),
     ]
+
+
+# --- a row's action pill --------------------------------------------------
+
+#: The pill from the screenshot this rule was designed against: violet on dark.
+DARK_BG = (45, 42, 46)
+PILL = (161, 148, 228)
+
+
+def chat_row(
+    *,
+    width: int = 360,
+    height: int = 72,
+    background: tuple[int, int, int] = DARK_BG,
+    pill: tuple[int, int, int] | None = PILL,
+    pill_size: tuple[int, int] = (62, 22),
+    text: bool = True,
+) -> np.ndarray:
+    """One chat row: background, title + preview strokes, optional pill flush right."""
+    row = np.full((height, width, 3), background, dtype=np.uint8)
+    if text:
+        row[height // 6 : height // 6 + 9, 60:190] = (230, 230, 230)
+        row[height // 2 + 4 : height // 2 + 12, 60:150] = (150, 150, 160)
+    if pill is not None:
+        pill_w, pill_h = pill_size
+        x0 = width - 8 - pill_w
+        y0 = (height - pill_h) // 2
+        row[y0 : y0 + pill_h, x0 : x0 + pill_w] = pill
+    return row
+
+
+def test_the_pill_is_found_by_its_shape() -> None:
+    row = chat_row()
+
+    found = find_row_pill(row)
+
+    assert found is not None
+    assert (found.width, found.height) == (62, 22)
+    assert found.fill > 0.9
+    # The pill is drawn at x 290..351, y 25..46 in this row.
+    assert (found.cx, found.cy) == ((290 + 351) // 2, (25 + 46) // 2)
+
+
+def test_a_row_without_a_pill_finds_nothing() -> None:
+    assert find_row_pill(chat_row(pill=None)) is None
+
+
+def test_text_alone_is_not_a_pill() -> None:
+    """Strokes fill ~20% of their box; a pill fills its own."""
+    row = chat_row(pill=None)
+    assert row.sum() > 0  # there *is* content, just not a pill
+    assert find_row_pill(row) is None
+
+
+def test_a_light_theme_works_too() -> None:
+    row = chat_row(background=(252, 252, 250), pill=(64, 120, 220))
+
+    found = find_row_pill(row)
+
+    assert found is not None
+    assert found.fill > 0.9
+
+
+def test_a_selected_row_works_too() -> None:
+    """The row is painted in the accent colour, so the pill is the lighter shade."""
+    row = chat_row(background=(64, 120, 220), pill=(120, 165, 240))
+
+    assert find_row_pill(row) is not None
+
+
+def test_a_sticker_is_not_a_pill() -> None:
+    """A square picture in the row is the wrong shape and the wrong size."""
+    row = chat_row(pill=None)
+    row[10:42, 300:332] = (200, 80, 80)
+    assert find_row_pill(row) is None
+
+
+def test_a_wide_bar_is_not_a_pill() -> None:
+    row = chat_row(pill=None)
+    row[30:38, 190:350] = PILL  # a thin full-width line, not a pill
+    assert find_row_pill(row) is None
+
+
+def test_the_pill_must_be_on_the_right() -> None:
+    """A block on the left of the row is an avatar, not the action pill."""
+    row = chat_row(pill=None)
+    row[26:48, 12:74] = PILL
+    assert find_row_pill(row) is None
+
+
+def test_a_pill_beside_a_sticker_is_still_found() -> None:
+    row = chat_row()
+    row[10:42, 240:272] = (200, 80, 80)  # a sticker, wrong shape for a pill
+    found = find_row_pill(row)
+    assert found is not None
+    assert found.width == 62
+
+
+def test_tiny_and_empty_crops_are_rejected() -> None:
+    assert find_row_pill(np.zeros((4, 20, 3), dtype=np.uint8)) is None
+    assert find_row_pill(np.zeros((48, 200, 2), dtype=np.uint8)) is None
+    blank = np.full((72, 360, 3), DARK_BG, dtype=np.uint8)
+    assert find_row_pill(blank) is None
+
+
+def test_the_background_is_the_rows_own_colour() -> None:
+    row = chat_row()
+    assert tuple(int(v) for v in row_background(row)) == DARK_BG
+
+
+def test_the_style_is_overridable() -> None:
+    row = chat_row()
+    # Refusing every aspect ratio must find nothing.
+    strict = PillStyle(min_aspect=9.0, max_aspect=10.0)
+    assert find_row_pill(row, strict) is None
+    assert find_row_pill(row, DEFAULT_PILL_STYLE) is not None

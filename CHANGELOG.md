@@ -65,14 +65,28 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
   it: the step used to fail with "its row has no `open` button" while the pill sat in
   plain sight. It now hovers the pill's place (flush right, mid-height — no click, and
   a dry run leaves the pointer alone), re-reads the tree, and then clicks where the
-  pill is drawn. `-v` says so: `clicked the pill the row draws (nothing published as
-  a button) at client (441, 942)`. A pill published *over* the row (as a sibling of
-  the list) is found by geometry too: the label must match **and** the rectangle must
-  lie inside the row, so a neighbour's pill is never borrowed. The step still refuses
-  when the row publishes *other* buttons — clicking there could press mute or archive
-  — and says which ones it saw (`the row offers "Mute", "Pin" (pass the label you want
-  with --chat-button, or click the row itself with --chat-click row)`). An unreadable
-  tree says so and points at `--debug` too.
+  pill is drawn. A pill published *over* the row (as a sibling of the list) is found
+  by geometry too: the label must match **and** the rectangle must lie inside the row,
+  so a neighbour's pill is never borrowed. The step still refuses when the row
+  publishes *other* buttons — clicking there could press mute or archive — and says
+  which ones it saw (`the row offers "Mute", "Pin" (pass the label you want with
+  --chat-button, or click the row itself with --chat-click row)`). An unreadable tree
+  says so and points at `--debug` too.
+
+* **The pill is recognised in the screenshot, not assumed from geometry.** The row is
+  cropped out of the window and searched for the pill's shape: a solid block of a
+  colour the row's background is not, wider than it is tall, about a third of the row's
+  height (`find_row_pill` in `core/detectors.py`, pure NumPy — same idea as the
+  lock-screen detector, no template assets). The click goes to the middle of the block
+  that was seen, so the step no longer has to trust "flush right, mid-height" while the
+  app draws the pill somewhere else. The title still comes from the accessibility tree,
+  which publishes it exactly. The order is now **pill on screen → published control →
+  computed point**, and `-v` names the rung that fired:
+  `the row draws a 69x24 pill at client (441, 942)` for the probe, then
+  `clicked the 69x24 pill found on screen (fill 0.81) at client (441, 942)`. When the
+  pixels show nothing and nothing is published, the old computed point is still used,
+  and the log says so — `clicked the place the pill should be (nothing published,
+  nothing seen on screen)` — so a guess never reads like something that was seen.
 
 ## [1.6.0]
 

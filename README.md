@@ -232,19 +232,36 @@ comes with its own rectangle — no template assets to recapture. The step polls
 until the chat appears (`--chat-timeout`), and the click jumps instantly like every
 other click in this workflow.
 
-A row's action pill is drawn for the row **under the pointer**, and apps often draw
-it without publishing it as a control. So the step does not depend on the tree
-describing the pill: it hovers the pill's place (flush right, mid-height), looks
-again, and if the app still publishes no button it clicks exactly where the pill is
-drawn. `-v` says which of the two happened:
+A row's action pill is drawn for the row **under the pointer**, and Telegram draws it
+without publishing it as a control. So the step does not ask the tree where the pill
+is: it hovers the pill's place (flush right, mid-height), re-reads the tree once, and
+then **looks at the row's pixels**. A pill is a solid block of a colour the row's
+background is not, wider than it is tall, about a third of the row's height — that
+shape is found where the app drew it, whatever the theme, font or DPI. The click goes
+to the middle of the block that was seen, and `-v` says which rung fired:
 
 ```
-19:42:35.010 INFO  Opened the chat "Baraye Azadi App"
-19:42:35.010 DEBUG Step 5/5 open_chat "Baraye Azadi App": ok in 0.47s - clicked the pill the row draws (nothing published as a button) at client (441, 942)
+19:42:35.010 DEBUG the row draws a 69x24 pill at client (441, 942)
+19:42:35.026 INFO  Opened the chat "Baraye Azadi App"
+19:42:35.026 DEBUG Step 5/5 open_chat "Baraye Azadi App": ok in 0.47s - clicked the 69x24 pill found on screen (fill 0.81) at client (441, 942)
 ```
 
-It only refuses when the row publishes **other** buttons: clicking where `Open` would
-be could press one of those, so the failure names them instead of guessing.
+Three rungs, tried in that order, and only the last one is geometry:
+
+1. **The pill on screen.** The name still comes from the tree — the app publishes the
+   title it drew, exactly — but the point to click is the middle of the block the
+   screenshot shows. This is the rung that normally fires.
+2. **A published control.** If the app does publish the pill's button after the hover,
+   its own rectangle is used; that is also the control `--chat-button` looks for.
+3. **A computed point.** Nothing published *and* nothing visible in the pixels: the
+   point is flush right, mid-height, and the log owns up to it —
+   `nothing published, nothing seen on screen` — so a guess never reads like
+   something that was seen.
+
+Vision has blind spots: a pale accent on a light theme, or a row selected *in* the
+accent colour, defeats the block test — which is why rungs 2 and 3 exist rather than
+a hard failure. It only refuses when the row publishes **other** buttons: clicking
+where `Open` would be could press one of those, so the failure names them.
 
 ```
 ERROR Step 5/5 open_chat "Baraye Azadi App": failed in 1.25s - chat "Baraye Azadi App" is there,

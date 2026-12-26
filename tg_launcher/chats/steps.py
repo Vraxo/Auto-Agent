@@ -20,7 +20,7 @@ from tg_launcher.core import logfmt
 from tg_launcher.core.config import get_settings
 from tg_launcher.core.runner import Context, Step, StepResult
 from tg_launcher.desktop import uia
-from tg_launcher.desktop.interaction import click_at_screen, move_to_screen
+from tg_launcher.desktop.interaction import click_at_client, click_at_screen, move_to_screen
 
 log = logging.getLogger(__name__)
 
@@ -103,6 +103,50 @@ def _hover_for_button(
     return row, True
 
 
+def _pill_on_screen(ctx: Context, row: chats.ChatRow) -> tuple[tuple[int, int], str] | None:
+    """Look at the row's pixels for the pill the app draws but does not publish.
+
+    Vision, not geometry: the frame is cropped to the row, and a pill is a solid
+    block of a colour the row's background is not (see
+    :func:`tg_launcher.core.detectors.find_row_pill`). Returns the client point to
+    click and a note saying what was seen.
+    """
+    if row.rect is None:
+        return None
+    try:  # Windows-only imports and a capture that may simply fail
+        import win32gui
+
+        from tg_launcher.core.detectors import find_row_pill
+        from tg_launcher.desktop import capture
+
+        frame = capture.grab_client_rgb(ctx.hwnd)
+        if frame is None:
+            return None
+        left, top = win32gui.ScreenToClient(ctx.hwnd, (row.rect[0], row.rect[1]))
+        right, bottom = win32gui.ScreenToClient(ctx.hwnd, (row.rect[2], row.rect[3]))
+    except Exception as exc:  # diagnostics must never break a run
+        log.debug("could not look at the row's pixels: %s", exc)
+        return None
+
+    height, width = frame.shape[:2]
+    left, right = sorted((max(0, left), min(width, right)))
+    top, bottom = sorted((max(0, top), min(height, bottom)))
+    if right - left < 8 or bottom - top < 4:
+        return None
+
+    pill = find_row_pill(frame[top:bottom, left:right])
+    if pill is None:
+        return None
+    log.debug(
+        "the row draws a %dx%d pill at client (%d,%d)",
+        pill.width,
+        pill.height,
+        *(left + pill.cx, top + pill.cy),
+    )
+    note = f"clicked the {pill.width}x{pill.height} pill found on screen (fill {pill.fill:.2f})"
+    return (left + pill.cx, top + pill.cy), note
+
+
 def _other_button_detail(title: str, label: str, row: chats.ChatRow) -> str:
     """The row publishes buttons, just not the wanted one.
 
@@ -173,6 +217,24 @@ def open_chat_step(
         if click == "open" and row.action is None:
             row, _hovered = _hover_for_button(ctx, title, label, row)
             if row.action is None:
+                # The pill is drawn but not published: find it in the pixels.
+                spotted = _pill_on_screen(ctx, row)
+                if spotted is not None:
+                    point, note = spotted
+                    if ctx.dry_run:
+                        return StepResult(
+                            True,
+                            f"dry-run: would click the pill found on screen at client {point}",
+                            sentence=f'Dry run: would open the chat "{row.title}"',
+                        )
+                    click_at_client(ctx, point[0], point[1])
+                    ctx.record("chat", row.title)
+                    ctx.record("chat_clicked", note)
+                    return StepResult(
+                        True,
+                        f"{note} at client {point}",
+                        sentence=f'Opened the chat "{row.title}"',
+                    )
                 if row.buttons:
                     return StepResult(False, _other_button_detail(title, label, row))
                 if row.rect is None:
@@ -181,13 +243,13 @@ def open_chat_step(
                         f'chat "{title}" is there, but its row reports no bounds, so there '
                         f"is nothing to click (run with --debug to dump the tree)",
                     )
-                # The pill is drawn but never published as a control: click where it is.
+                # No pill in the pixels either: fall back to where it usually is.
                 drawn_pill = True
         if click == "open" and row.action is not None:
             target = row.action.rect
         elif drawn_pill and row.rect is not None:
-            point = _action_point(row.rect)
-            target = (point[0], point[1], point[0], point[1])
+            guess = _action_point(row.rect)
+            target = (guess[0], guess[1], guess[0], guess[1])
         else:
             target = row.rect
         centre = (
@@ -207,7 +269,7 @@ def open_chat_step(
             else f'chat row "{row.title}"'
         )
         if drawn_pill:
-            what = "pill the row draws (nothing published as a button)"
+            what = "place the pill should be (nothing published, nothing seen on screen)"
         if ctx.dry_run:
             return StepResult(
                 True,
