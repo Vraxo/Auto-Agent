@@ -243,40 +243,38 @@ open.
 ### What a run looks like
 
 ```
-14:52:30.900  INFO    -- run tg-launcher 1.6.0 · telegram · 5 steps
-14:52:30.940  INFO    -- window Telegram · client 1254×1347 · focused
-14:52:31.130  INFO    1/5 unlock ok 0.73 s — already unlocked (main UI visible)
-14:52:31.260  INFO    2/5 menu ok 0.13 s — clicked (45,60), score=1.00
-14:52:31.390  INFO    3/5 chevron ok 0.48 s — account switcher already open at (293,154) — skipped click
-14:52:31.520  INFO    4/5 first_account ok 0.14 s — clicked account 1 of 5 at (104,221)
-14:52:31.620  INFO    -- chat "Baraye Azadi App" matched row "Bot, Baraye Azadi App, Muted, …"
-14:52:31.830  INFO    5/5 open_chat "Baraye Azadi App" ok 0.21 s — clicked the "open" button in "Baraye Azadi App"
-14:52:31.840  INFO    -- done 5/5 ok · 1.33 s
+2026-12-26 15:30:37.921 INFO Starting tg-launcher 1.6.0 (telegram, 5 steps)
+2026-12-26 15:30:38.071 INFO Found window Telegram (1254x1347, focused)
+2026-12-26 15:30:38.172 INFO Step 1/5 unlock: ok in 0.73s - already unlocked (main UI visible)
+2026-12-26 15:30:38.250 INFO Step 2/5 menu: ok in 0.13s - clicked (45,60), score=1.00
+2026-12-26 15:30:38.740 INFO Step 3/5 chevron: ok in 0.48s - account switcher already open at (293,154)
+2026-12-26 15:30:38.880 INFO Step 4/5 first_account: ok in 0.14s - clicked account 1 of 5 at (104,221)
+2026-12-26 15:30:39.010 INFO Chat "Baraye Azadi App" matched row "Bot, Baraye Azadi App, Muted, …"
+2026-12-26 15:30:39.240 INFO Step 5/5 open_chat "Baraye Azadi App": ok in 0.21s - clicked the "open" button in "Baraye Azadi App"
+2026-12-26 15:30:39.250 INFO Done: 5/5 ok in 1.33s
 ```
 
-Every line has the same shape — `time  level  message`, local time with
-milliseconds — so a run greps, sorts and pastes into an issue like any other log.
-The message is a plain sentence with single spaces: nothing to fall apart in a
-narrow window, and `awk '{print $2}'` still gets a field. A step reads
-`position name status duration — detail`, where the position (`3/5`) is what tells a
-run that stopped early from a finished one and the duration switches unit per
-magnitude (`0.73 s`, `12.4 s`, `1 m 05 s`). Names are **never cut** — a failing line
-has to name the step that failed. Anything that is not a step starts with `--`
-instead of a position (the run banner, the window line, what was matched, the
-footer), so a note never reads as work that ran. The footer counts every step that
-produced an outcome — so `3/4` above it, next to a `2/3 ok` footer, is what tells
-you the run stopped at step 3 — and it names what failed:
+That is a normal application log: `date time LEVEL message`, one sentence per event,
+plain ASCII, single spaces — no columns, no padding, nothing to fall apart in a
+narrow terminal, and `awk '{print $3}'` still gets the level. A step says three
+things because the log has to be diagnosable on its own: **where it is** (`Step 3/5`,
+so a run that stopped early cannot look finished), what happened (`ok` / `failed` /
+`skipped`) and how long it took (`0.48s`, `12.4s`, `1m05s`). Step names are **never
+cut** — a failing line has to name the step that failed. Retries show up where they
+happened, and so does anything else worth knowing:
 
 ```
-14:52:37.020  INFO    5/5 open_chat "Baraye Azadi App" failed 6.02 s — chat "Baraye Azadi App" is there, but its row has no "open" button (use --chat-click row to click the row instead)
-14:52:37.030  ERROR   -- failed 4/5 ok · 1 failed at open_chat "Baraye Azadi App" · 7.90 s
+2026-12-26 15:30:45.526 INFO Step 5/5 open_chat "Baraye Azadi App": failed in 6.02s (2 attempts) - chat "Baraye Azadi App" is there, but its row has no "open" button (use --chat-click row to click the row instead)
+2026-12-26 15:30:45.536 ERROR Failed: 4/5 ok, 1 failed at open_chat "Baraye Azadi App" in 7.90s
 ```
 
-Colour marks the status word only — green `ok`, red `failed`, dim `skipped` — and
-only when stdout is a terminal. It is decoration, never information: the words are
-always there. `--no-color` (or `NO_COLOR`, or `TG_COLOR=0`) turns it off. When a
-run fails its footer is written to stderr at error level, so `--quiet` still shows
-the one line that matters.
+The footer counts every step that produced an outcome — so `Step 3/4` above it, next
+to a `2/3 ok` footer, is what tells you the run stopped at step 3 — and it names what
+failed. Colour marks the status word only — green `ok`, red `failed`, dim `skipped`,
+plus `Done`/`Failed` — and only when stdout is a terminal; it is decoration, never
+information, so `--no-color` (or `NO_COLOR`, or `TG_COLOR=0`) turns it off. When a run
+fails its footer is written to stderr at error level, so `--quiet` still shows the one
+line that matters.
 
 ### Detection notes
 

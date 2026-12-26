@@ -107,10 +107,7 @@ def open_chat_step(
                 )
             time.sleep(interval)
 
-        log.info(
-            "%s",
-            logfmt.note_line("chat", f'"{title}" matched row "{logfmt.shorten(row.title)}"'),
-        )
+        log.info('Chat "%s" matched row "%s"', title, logfmt.shorten(row.title))
         if click == "open" and row.action is None:
             return StepResult(
                 False,

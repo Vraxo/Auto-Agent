@@ -193,10 +193,7 @@ def run_steps(
 
         if status == "failed":
             if result.fatal and not step.required:
-                log.error(
-                    "%s",
-                    logfmt.note_line("stopped", f"{step.name}: {result.detail or 'fatal failure'}"),
-                )
+                log.error("Stopped: %s - %s", step.name, result.detail or "fatal failure")
             break
 
     total_ms = (time.perf_counter() - started) * 1000

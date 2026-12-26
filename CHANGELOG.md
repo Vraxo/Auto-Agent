@@ -8,17 +8,17 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Changed
 
-* **The run log is one standard timed line per event.** Every line the launcher
-  writes is now `14:52:31.130  INFO   1/5 unlock ok 0.73 s — already unlocked` —
-  local time with milliseconds, the logging level, then the message — instead of a
-  table with its own banner, window line and footer shapes. The message is a plain
-  sentence with single spaces (no padding, nothing to fall apart in a narrow
-  window): `<position> <name> <status> <duration> — <detail>`. Everything that is not
-  a step starts with `--` instead of a position (banner, window, "chat matched",
-  footer), so a note never reads as work that ran. Names are no longer truncated at
-  22 characters, so a failing line finally names the step that failed, the blank
-  separator line is gone, and failures no longer switch to a different format when
-  they move to stderr.
+* **The run log is a normal application log.** Every line is
+  `2026-12-26 15:30:38.172 INFO Step 1/5 unlock: ok in 0.73s - already unlocked`:
+  full date, local time with milliseconds, the level, then one plain sentence —
+  no columns, no padding, no unicode separators, single spaces throughout, so a run
+  greps, pipes and pastes like any other log. A step reads
+  `Step 3/5 <name>: <status> in <duration> - <detail>`, and free-form events are
+  ordinary messages (`Chat "…" matched row "…"`, `Stopped: unlock - …`). The old
+  table's banner, window line and footer are gone (`Starting …`, `Found window …`,
+  `Done: 4/5 ok in 1.33s` / `Failed: …`), names are no longer truncated at 22
+  characters, and failures no longer switch format when they move to stderr.
+  Durations lost their inner space (`0.73s`, `1m05s`) so they stay a single field.
 
 * **The package is organised by feature.** `tg_launcher/` used to be one flat
   folder of 28 modules mixing pure logic, Windows I/O, recipes and the CLI; it is

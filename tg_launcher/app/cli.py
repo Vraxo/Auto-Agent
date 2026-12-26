@@ -27,14 +27,14 @@ LOGGER_NAME = "tg_launcher"
 _installed_handlers: list[logging.Handler] = []
 
 
-#: ``14:52:31.118  INFO     message`` — the shape of every line of a run.
-LOG_FORMAT = "%(asctime)s  %(levelname)-7s %(message)s"
+#: ``2026-12-26 15:16:24.115 INFO message`` — the shape of every line of a run.
+LOG_FORMAT = "%(asctime)s %(levelname)s %(message)s"
 
 
 class _RunFormatter(logging.Formatter):
-    """Standard timed-log line: local wall-clock time with milliseconds."""
+    """Standard log line: date, local time with milliseconds, level, message."""
 
-    default_time_format = "%H:%M:%S"
+    default_time_format = "%Y-%m-%d %H:%M:%S"
     default_msec_format = "%s.%03d"
 
     def __init__(self) -> None:
@@ -84,9 +84,9 @@ def use_color(stream: object, *, no_color: bool = False, windows: bool | None = 
 def configure_logging(verbose: bool = False, quiet: bool = False) -> None:
     """Send informational output to stdout and warnings/errors to stderr.
 
-    Every line gets the same shape — ``14:52:31.118  INFO  message`` — so a run
-    reads, greps and pastes like any other log, and a failure does not switch to
-    a different format when it moves to stderr.
+    Every line gets the same shape — ``2026-12-26 15:16:24.115 INFO message`` — so
+    a run reads, greps and pastes like any other log, and a failure does not switch
+    to a different format when it moves to stderr.
 
     Only the package's own logger is configured, so embedding the launcher in a
     larger program does not hijack that program's logging setup.
