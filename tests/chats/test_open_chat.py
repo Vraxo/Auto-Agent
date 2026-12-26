@@ -129,17 +129,17 @@ def test_clicking_the_row_is_opt_in(desktop) -> None:
     assert state.clicks == [((116 + 560) // 2, (1088 + 1152) // 2)]
 
 
-def test_row_without_a_button_fails_with_a_hint(desktop) -> None:
+def test_a_pill_that_is_drawn_but_not_published_is_clicked(desktop) -> None:
+    """The app draws the pill without exposing a control: click where it is drawn."""
     state, _ = desktop
 
     result = run(chat_steps.open_chat_step("پارسا"))
 
-    assert not result.ok
-    assert '"open"' in result.detail
-    assert "publishes no buttons" in result.detail
-    assert "--chat-click row" in result.detail
-    assert "--debug" in result.detail
-    assert state.clicks == []
+    assert result.ok, result.detail
+    # Row 116..560 wide, 1088..1152 tall: the pill sits flush right, mid-height.
+    assert state.clicks == [(541, 1120)]
+    assert "nothing published as a button" in result.detail
+    assert result.sentence == 'Opened the chat "پارسا"'
 
 
 def test_a_row_with_other_buttons_names_them(desktop) -> None:
@@ -221,7 +221,7 @@ def test_a_button_that_only_appears_on_hover_is_found(desktop, monkeypatch) -> N
     assert state.clicks == [OPEN_CENTRE]
 
 
-def test_a_dry_run_does_not_hover(desktop) -> None:
+def test_a_dry_run_does_not_hover_or_click(desktop) -> None:
     """Dry run means look, never touch — including the pointer."""
     state, _automation = desktop
     configure(chat_timeout=0.05)
@@ -229,19 +229,43 @@ def test_a_dry_run_does_not_hover(desktop) -> None:
 
     result = run(chat_steps.open_chat_step("پارسا"), dry_run=True)
 
-    assert not result.ok
-    assert "dry run does not move the pointer" in result.detail
+    assert result.ok
+    assert result.sentence == 'Dry run: would open the chat "پارسا"'
     assert state.cursor == before
+    assert state.clicks == []
 
 
 def test_the_button_label_is_what_was_looked_for(desktop) -> None:
     """A localised label is not missing: it is simply not ``open``."""
+    _state, automation = desktop
     configure(chat_timeout=0.05, chat_button="باز کردن")
+    automation.root = fake_uia.window(
+        children=[
+            fake_uia.control(
+                "Chats",
+                kind="ListControl",
+                bounds=fake_uia.rect(116, 900, 444, 400),
+                children=[
+                    fake_uia.control(
+                        "Baraye Azadi App",
+                        kind="ListItemControl",
+                        bounds=fake_uia.rect(116, 960, 444, 64),
+                        children=[
+                            fake_uia.control(
+                                "Mute", kind="ButtonControl", bounds=fake_uia.rect(480, 994, 70, 22)
+                            )
+                        ],
+                    )
+                ],
+            )
+        ]
+    )
 
-    result = run(chat_steps.open_chat_step("پارسا"))
+    result = run(chat_steps.open_chat_step("Baraye Azadi App"))
 
     assert not result.ok
     assert '"باز کردن"' in result.detail
+    assert 'the row offers "Mute"' in result.detail
 
 
 def test_missing_chat_fails_and_lists_what_it_saw(desktop) -> None:

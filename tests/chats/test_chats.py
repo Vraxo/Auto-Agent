@@ -107,6 +107,60 @@ def test_best_title_prefers_exact_then_prefix_then_fuzzy() -> None:
 # --- rows -----------------------------------------------------------------
 
 
+def test_a_pill_published_over_the_row_is_found_by_geometry() -> None:
+    """Some apps hang the hover pill off the list, not the row: rects settle it."""
+    pill = Control("Open", "ButtonControl", (480, 994, 550, 1016))
+    tree = Control(
+        name="Telegram",
+        kind="WindowControl",
+        rect=(100, 50, 1000, 750),
+        children=(
+            Control(
+                name="Chats",
+                kind="ListControl",
+                rect=(116, 900, 560, 1300),
+                children=(
+                    row("Baraye Azadi App", top=960, action=None),
+                    row("PishikVPN Bot", top=1024, action=None),
+                ),
+            ),
+            pill,
+        ),
+    )
+
+    found = chats.find_chat_row(tree, "Baraye Azadi App")
+
+    assert found is not None
+    assert found.action is pill
+
+
+def test_a_pill_over_a_neighbour_is_not_borrowed() -> None:
+    """The pill for the *next* row lies outside this row: leave it alone."""
+    pill = Control("Open", "ButtonControl", (480, 1058, 550, 1080))
+    tree = Control(
+        name="Telegram",
+        kind="WindowControl",
+        rect=(100, 50, 1000, 750),
+        children=(
+            Control(
+                name="Chats",
+                kind="ListControl",
+                rect=(116, 900, 560, 1300),
+                children=(
+                    row("Baraye Azadi App", top=960, action=None),
+                    row("PishikVPN Bot", top=1024, action=None),
+                ),
+            ),
+            pill,
+        ),
+    )
+
+    found = chats.find_chat_row(tree, "Baraye Azadi App")
+
+    assert found is not None
+    assert found.action is None
+
+
 def test_a_row_without_the_button_reports_the_buttons_it_has() -> None:
     """The failure message can only help if it names what the row *does* offer."""
     tree = chat_list(

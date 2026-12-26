@@ -232,17 +232,29 @@ comes with its own rectangle — no template assets to recapture. The step polls
 until the chat appears (`--chat-timeout`), and the click jumps instantly like every
 other click in this workflow.
 
-A row's action pill is drawn for the row **under the pointer**, so a row that looks
-button-less is often just an unhovered row: the step puts the cursor on the row and
-looks again before it gives up. When the button really is not there, it says what
-the row *does* publish, which is the difference between a dead end and a next step:
+A row's action pill is drawn for the row **under the pointer**, and apps often draw
+it without publishing it as a control. So the step does not depend on the tree
+describing the pill: it hovers the pill's place (flush right, mid-height), looks
+again, and if the app still publishes no button it clicks exactly where the pill is
+drawn. `-v` says which of the two happened:
 
 ```
-ERROR Step 5/5 open_chat "Baraye Azadi App": failed in 0.66s - chat "Baraye Azadi App" is there,
+19:42:35.010 INFO  Opened the chat "Baraye Azadi App"
+19:42:35.010 DEBUG Step 5/5 open_chat "Baraye Azadi App": ok in 0.47s - clicked the pill the row draws (nothing published as a button) at client (441, 942)
+```
+
+It only refuses when the row publishes **other** buttons: clicking where `Open` would
+be could press one of those, so the failure names them instead of guessing.
+
+```
+ERROR Step 5/5 open_chat "Baraye Azadi App": failed in 1.25s - chat "Baraye Azadi App" is there,
 but its row has no "open" button - the row offers "Mute", "Pin" (pass the label you want with
 --chat-button, or click the row itself with --chat-click row)
 ```
 
+The lookup also accepts a pill that is published *over* the row (a sibling of the
+list rather than a child of the row): a control with the right label whose rectangle
+lies inside the row counts, and a neighbour's pill, lying outside it, never does.
 `--list-chats` prints what the locator sees, which is the first thing to run if a
 name does not match.
 
@@ -349,7 +361,7 @@ Frequent causes and fixes:
 | "could not find the account switcher chevron" | the drawer did not open, or the chevron glyph changed | open the drawer by hand and rerun, or recapture `chevron_button.png` |
 | "passcode typed but the lock screen is still visible" | wrong passcode | set `TG_PASSCODE` |
 | a chat is not found | run `--list-chats` (or `--list-steps`) to see the titles the accessibility tree exposes; `--debug` dumps the tree when the step fails | widen the match with a distinctive fragment of the title, or pass `--chat-button` if the button is not labelled `Open` |
-| the chat row "has no \"open\" button" | the message names the buttons the row does have, so read it: labels like `"Mute", "Pin"` mean the pill is hover-only and the step already tried hovering, "publishes no buttons at all" means the app exposes none | pass the real label with `--chat-button`, click the row with `--chat-click row`, or run with `--debug` to dump the tree |
+| the chat row "has no \"open\" button" | the row publishes buttons, but not that one — the message names them | pass the real label with `--chat-button "…"`, or click the row itself with `--chat-click row`. A row that publishes *no* buttons is not an error: the step clicks the pill where the app draws it |
 | the wrong account opens | the account list is read top to bottom; the click lands on the row, not on a stored "account 1" | pick the row explicitly with `--account N` (the step log says `Selected account 1 of 3`, with the coordinates under `-v`). With `--debug` you also get `debug/*_account_rows.png` — the region with every detected row numbered — and `*account_roi*.png` when the step fails |
 | "neither the passcode screen nor the main UI was recognized" | the window shows something the detectors do not know: an update dialog, a light theme, a redesigned layout, or a stale template | leave Telegram open and run `tg-launcher --doctor`: the *window state* line says whether the window looks like the passcode screen, the main UI, or neither; rerun with `--debug` to save the frame (`debug/*unlock-unknown.png`) and log its UIA tree, then recapture the templates or adjust `LockScreenStyle` |
 | "could not bring it to the foreground" | window is hung or on another virtual desktop | move it to the current desktop / restart Telegram |

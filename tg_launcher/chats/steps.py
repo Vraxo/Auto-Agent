@@ -40,6 +40,11 @@ MIN_POLL = 0.1
 HOVER_SETTLE = 0.15
 HOVER_ATTEMPTS = 3
 
+#: Where an app draws a row's action pill: flush right, centred vertically, about a
+#: third of the row's height in from the edge. Used for the hover, and for the click
+#: when the app draws the pill without publishing it as a control.
+ACTION_INSET = 0.3
+
 __all__ = ["ChatClick", "find_chat", "list_chats", "open_chat_step"]
 
 
@@ -61,6 +66,13 @@ def list_chats(hwnd: int) -> list[str]:
     return chats.list_chat_titles(tree)
 
 
+def _action_point(rect: tuple[int, int, int, int]) -> tuple[int, int]:
+    """Screen point of the pill a row draws: right end, middle of the row."""
+    _left, top, right, bottom = rect
+    height = max(1, bottom - top)
+    return right - max(6, round(height * ACTION_INSET)), top + height // 2
+
+
 def _hover_for_button(
     ctx: Context, title: str, label: str, row: chats.ChatRow
 ) -> tuple[chats.ChatRow, bool]:
@@ -73,8 +85,10 @@ def _hover_for_button(
     """
     if row.rect is None:
         return row, False
-    centre = ((row.rect[0] + row.rect[2]) // 2, (row.rect[1] + row.rect[3]) // 2)
-    if not move_to_screen(ctx, centre[0], centre[1]):
+    # Hover the pill's place, not the row's middle: that is where the app expects
+    # the pointer before it draws the pill.
+    point = _action_point(row.rect)
+    if not move_to_screen(ctx, point[0], point[1]):
         return row, False
 
     for _ in range(HOVER_ATTEMPTS):
@@ -89,31 +103,17 @@ def _hover_for_button(
     return row, True
 
 
-def _no_button_detail(title: str, label: str, row: chats.ChatRow, *, hovered: bool = True) -> str:
-    """Why the row has no ``label`` button — and what to do about it.
+def _other_button_detail(title: str, label: str, row: chats.ChatRow) -> str:
+    """The row publishes buttons, just not the wanted one.
 
-    The row being there but its button missing is the confusing case, so say what
-    the row *does* publish: either the labels to pass via ``--chat-button`` or the
-    fact that it publishes nothing, which rules out a wrong label and points at
-    the row click or at ``--debug``.
+    Deliberately a dead end: clicking where the pill would be could press whatever
+    button *is* there — mute, archive — so name the labels and let the caller pick.
     """
-    if row.buttons:
-        offers = ", ".join(f'"{name}"' for name in row.buttons)
-        return (
-            f'chat "{title}" is there, but its row has no "{label}" button - '
-            f"the row offers {offers} (pass the label you want with --chat-button, "
-            f"or click the row itself with --chat-click row)"
-        )
-    if hovered:
-        return (
-            f'chat "{title}" is there, but its row has no "{label}" button and publishes no '
-            f"buttons at all, even with the pointer on it - this app does not offer one "
-            f"(click the row with --chat-click row, or run with --debug to dump the tree)"
-        )
+    offers = ", ".join(f'"{name}"' for name in row.buttons)
     return (
-        f'chat "{title}" is there, but its row has no "{label}" button and publishes no '
-        f"buttons at all - Telegram may only expose one while the row is hovered, and a "
-        f"dry run does not move the pointer (click the row with --chat-click row)"
+        f'chat "{title}" is there, but its row has no "{label}" button - '
+        f"the row offers {offers} (pass the label you want with --chat-button, "
+        f"or click the row itself with --chat-click row)"
     )
 
 
@@ -169,11 +169,27 @@ def open_chat_step(
             time.sleep(interval)
 
         log.debug('chat "%s" matched row "%s"', title, logfmt.shorten(row.title))
+        drawn_pill = False
         if click == "open" and row.action is None:
-            row, hovered = _hover_for_button(ctx, title, label, row)
+            row, _hovered = _hover_for_button(ctx, title, label, row)
             if row.action is None:
-                return StepResult(False, _no_button_detail(title, label, row, hovered=hovered))
-        target = row.action.rect if click == "open" and row.action is not None else row.rect
+                if row.buttons:
+                    return StepResult(False, _other_button_detail(title, label, row))
+                if row.rect is None:
+                    return StepResult(
+                        False,
+                        f'chat "{title}" is there, but its row reports no bounds, so there '
+                        f"is nothing to click (run with --debug to dump the tree)",
+                    )
+                # The pill is drawn but never published as a control: click where it is.
+                drawn_pill = True
+        if click == "open" and row.action is not None:
+            target = row.action.rect
+        elif drawn_pill and row.rect is not None:
+            point = _action_point(row.rect)
+            target = (point[0], point[1], point[0], point[1])
+        else:
+            target = row.rect
         centre = (
             None
             if target is None
@@ -190,6 +206,8 @@ def open_chat_step(
             if click == "open"
             else f'chat row "{row.title}"'
         )
+        if drawn_pill:
+            what = "pill the row draws (nothing published as a button)"
         if ctx.dry_run:
             return StepResult(
                 True,
