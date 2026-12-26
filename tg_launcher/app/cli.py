@@ -27,18 +27,33 @@ LOGGER_NAME = "tg_launcher"
 _installed_handlers: list[logging.Handler] = []
 
 
-#: ``2026-12-26 15:16:24.115 INFO message`` — the shape of every line of a run.
+#: ``15:16:24.115 INFO message`` — the shape of every line of a run.
 LOG_FORMAT = "%(asctime)s %(levelname)s %(message)s"
+
+#: Watching a run you know what day it is; a file read tomorrow does not.
+TIME_ONLY = "%H:%M:%S"
+WITH_DATE = "%Y-%m-%d %H:%M:%S"
 
 
 class _RunFormatter(logging.Formatter):
-    """Standard log line: date, local time with milliseconds, level, message."""
+    """Standard log line: local time with milliseconds, level, message."""
 
-    default_time_format = "%Y-%m-%d %H:%M:%S"
     default_msec_format = "%s.%03d"
 
-    def __init__(self) -> None:
+    def __init__(self, *, dated: bool = True) -> None:
         super().__init__(LOG_FORMAT)
+        self.default_time_format = WITH_DATE if dated else TIME_ONLY
+
+
+def _watching_terminal(stream: object) -> bool:
+    """True when ``stream`` is an interactive terminal."""
+    isatty = getattr(stream, "isatty", None)
+    return bool(callable(isatty) and isatty())
+
+
+def _formatter_for(stream: object) -> _RunFormatter:
+    """Time only on a terminal; the date is added once the run goes to a file."""
+    return _RunFormatter(dated=not _watching_terminal(stream))
 
 
 class _BelowWarning(logging.Filter):
@@ -73,8 +88,7 @@ def use_color(stream: object, *, no_color: bool = False, windows: bool | None = 
     requested = _color_requested()
     if requested is not None:
         return requested
-    isatty = getattr(stream, "isatty", None)
-    if not callable(isatty) or not isatty():
+    if not _watching_terminal(stream):
         return False
     if not (os.name == "nt" if windows is None else windows):
         return True
@@ -84,8 +98,9 @@ def use_color(stream: object, *, no_color: bool = False, windows: bool | None = 
 def configure_logging(verbose: bool = False, quiet: bool = False) -> None:
     """Send informational output to stdout and warnings/errors to stderr.
 
-    Every line gets the same shape — ``2026-12-26 15:16:24.115 INFO message`` — so
-    a run reads, greps and pastes like any other log, and a failure does not switch
+    Every line gets the same shape — ``15:16:24.115 INFO message`` on a terminal,
+    ``2026-12-26 15:16:24.115 INFO message`` once the output is redirected — so a
+    run reads, greps and pastes like any other log, and a failure does not switch
     to a different format when it moves to stderr.
 
     Only the package's own logger is configured, so embedding the launcher in a
@@ -99,18 +114,17 @@ def configure_logging(verbose: bool = False, quiet: bool = False) -> None:
         logger.removeHandler(handler)
     _installed_handlers.clear()
 
-    formatter = _RunFormatter()
-
     info_stream = logging.StreamHandler(sys.stdout)
     info_stream.setLevel(level)
     info_stream.addFilter(_BelowWarning())
-    info_stream.setFormatter(formatter)
 
     error_stream = logging.StreamHandler(sys.stderr)
     error_stream.setLevel(logging.WARNING)
-    error_stream.setFormatter(formatter)
 
     for handler in (info_stream, error_stream):
+        # Decided per stream: `> run.log` keeps the date even when the console did
+        # not have one, and stderr can be redirected somewhere else than stdout.
+        handler.setFormatter(_formatter_for(handler.stream))
         logger.addHandler(handler)
         _installed_handlers.append(handler)
 

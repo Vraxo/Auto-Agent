@@ -9,13 +9,16 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 ### Changed
 
 * **The run log is a normal application log.** Every line is
-  `2026-12-26 15:30:38.172 INFO Step 1/5 unlock: ok in 0.73s - already unlocked`:
-  full date, local time with milliseconds, the level, then one plain sentence —
-  no columns, no padding, no unicode separators, single spaces throughout, so a run
-  greps, pipes and pastes like any other log. A step reads
-  `Step 3/5 <name>: <status> in <duration> - <detail>`, and free-form events are
-  ordinary messages (`Chat "…" matched row "…"`, `Stopped: unlock - …`). The old
-  table's banner, window line and footer are gone (`Starting …`, `Found window …`,
+  `15:30:38.172 INFO Step 1/5 unlock: ok in 0.73s - already unlocked` on the console:
+  local time with milliseconds, the level, then one plain sentence — no columns, no
+  padding, no unicode separators, single spaces throughout, so a run greps, pipes and
+  pastes like any other log. A redirected run (`> run.log`, `| tee`) gets the date as
+  well (`2026-12-26 15:30:38.172 INFO …`), decided per stream, because a file read
+  tomorrow cannot rely on "today" while someone watching a run knows the day. A step
+  reads `Step 3/5 <name>: <status> in <duration> - <detail>`, and free-form events are
+  ordinary messages (`Chat "…" matched row "…"`, `Stopped: unlock - …`). Durations lost
+  their inner space (`0.73s`, `1m05s`) so they stay a single field. The old table's
+  banner, window line and footer are gone (`Starting …`, `Found window …`,
   `Done: 4/5 ok in 1.33s` / `Failed: …`), names are no longer truncated at 22
   characters, and failures no longer switch format when they move to stderr.
 * **A step's log level now matches its outcome.** `ok` stays `INFO`, a step that
@@ -24,7 +27,6 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
   says *why* the run broke, with its detail and the fix in it
   (`Step 5/5 open_chat "…": failed in 0.34s - its row has no "open" button (use
   --chat-click row …)`), instead of only the footer's tally.
-  Durations lost their inner space (`0.73s`, `1m05s`) so they stay a single field.
 
 * **The package is organised by feature.** `tg_launcher/` used to be one flat
   folder of 28 modules mixing pure logic, Windows I/O, recipes and the CLI; it is

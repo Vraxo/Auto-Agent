@@ -1,14 +1,18 @@
 """How a run prints itself: one plain sentence per event.
 
-Every line is ``<date> <time> <LEVEL> <message>`` — the timestamp and the level
-come from the logging formatter (:mod:`tg_launcher.app.cli`), and the message is
-a sentence, the way any other application logs its work::
+Every line is ``<time> <LEVEL> <message>`` — the timestamp and the level come
+from the logging formatter (:mod:`tg_launcher.app.cli`), and the message is a
+sentence, the way any other application logs its work::
 
-    2026-12-26 15:16:24.115 INFO Starting tg-launcher 1.6.0 (telegram, 4 steps)
-    2026-12-26 15:16:24.266 INFO Found window Telegram (900x700, focused)
-    2026-12-26 15:16:24.367 INFO Step 1/4 unlock: ok in 0.73s - already unlocked
-    2026-12-26 15:16:25.120 INFO Step 2/4 menu: ok in 0.13s - clicked (45,60)
-    2026-12-26 15:16:25.500 INFO Done: 4/4 ok in 1.33s
+    15:16:24.115 INFO Starting tg-launcher 1.6.0 (telegram, 4 steps)
+    15:16:24.266 INFO Found window Telegram (900x700, focused)
+    15:16:24.367 INFO Step 1/4 unlock: ok in 0.73s - already unlocked
+    15:16:25.120 INFO Step 2/4 menu: ok in 0.13s - clicked (45,60)
+    15:16:25.500 INFO Done: 4/4 ok in 1.33s
+
+Watching a run you know what day it is, so the console gets the time alone; when
+the output is redirected the formatter adds the date (``2026-12-26 15:16:24.115``)
+because a file read tomorrow cannot rely on "today".
 
 A step says three things because a run has to be diagnosable from its log alone:
 **where it is** (``Step 3/4``, so a run that stopped early cannot look finished),
