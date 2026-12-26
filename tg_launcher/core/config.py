@@ -171,6 +171,8 @@ class Settings:
     chat_click: str = "open"
     #: Seconds to wait for the chat to show up in the list.
     chat_timeout: float = 6.0
+    #: Seconds a bot page gets to show the rewards it is scrolled to.
+    reward_timeout: float = 20.0
 
     #: Cursor glide per click, in seconds; 0 jumps straight to the target.
     click_duration: float = 0.0
@@ -204,6 +206,7 @@ class Settings:
             chat_button=_env_text(env, "TG_CHAT_BUTTON", "open") or "open",
             chat_click=_env_choice(env, "TG_CHAT_CLICK", "open", ("open", "row")),
             chat_timeout=_env_float(env, "TG_CHAT_TIMEOUT", 6.0, minimum=0.1, maximum=120.0),
+            reward_timeout=_env_float(env, "TG_REWARD_TIMEOUT", 20.0, minimum=0.1, maximum=300.0),
             click_duration=_env_float(env, "TG_CLICK_DURATION", 0.0, minimum=0.0, maximum=5.0),
             click_settle=_env_float(env, "TG_CLICK_SETTLE", 0.0, minimum=0.0, maximum=5.0),
             match_threshold=_env_float(env, "TG_MATCH_THRESHOLD", 0.55, minimum=0.0, maximum=1.0),

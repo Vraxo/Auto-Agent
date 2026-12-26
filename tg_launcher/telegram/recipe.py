@@ -11,8 +11,8 @@ import os
 from typing import TYPE_CHECKING, cast
 
 from tg_launcher.chats.steps import open_chat_step
-from tg_launcher.core.config import get_settings
-from tg_launcher.core.runner import RunReport
+from tg_launcher.core.config import Settings, get_settings
+from tg_launcher.core.runner import RunReport, Step
 from tg_launcher.launch.workflow import AppSpec, Workflow, click
 from tg_launcher.telegram.steps import CHEVRON_TARGET, MENU_TARGET, account_target
 from tg_launcher.telegram.unlock import UNLOCK_STEP
@@ -37,29 +37,37 @@ TELEGRAM = AppSpec(
 )
 
 
-def build_workflow() -> Workflow:
-    """A fresh workflow for one run (so steps cannot leak state between runs)."""
-    settings = get_settings()
-    steps = [
+def sign_in_steps(settings: Settings) -> list[Step]:
+    """The steps that bring Telegram to an account and no further."""
+    return [
         UNLOCK_STEP,
         click(MENU_TARGET, retries=1),
         click(CHEVRON_TARGET, retries=1),
         click(account_target(settings.account_index)),
     ]
-    if settings.chat:
-        # The chat step is part of this workflow; --no-chat turns it off.
-        steps.append(
-            open_chat_step(
-                settings.chat,
-                click=cast("ChatClick", settings.chat_click),
-                button=settings.chat_button,
-            )
-        )
-    else:
+
+
+def chat_steps(settings: Settings) -> list[Step]:
+    """The step that opens the requested chat, or none when none was requested."""
+    if not settings.chat:
         log.debug(
             "no chat requested: stopping after the account picker "
             "(drop --no-chat / set TG_CHAT to open one)"
         )
+        return []
+    return [
+        open_chat_step(
+            settings.chat,
+            click=cast("ChatClick", settings.chat_click),
+            button=settings.chat_button,
+        )
+    ]
+
+
+def build_workflow() -> Workflow:
+    """A fresh workflow for one run (so steps cannot leak state between runs)."""
+    settings = get_settings()
+    steps = [*sign_in_steps(settings), *chat_steps(settings)]
     return Workflow(app=TELEGRAM, steps=steps)
 
 

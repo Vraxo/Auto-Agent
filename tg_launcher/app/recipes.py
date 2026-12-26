@@ -33,6 +33,11 @@ RECIPES: tuple[RecipeInfo, ...] = (
         description="Open Telegram, unlock it if needed, and use the first account",
         module="tg_launcher.telegram.recipe",
     ),
+    RecipeInfo(
+        name="rewards",
+        description="Open a bot's page in Telegram and collect the reward it offers",
+        module="tg_launcher.rewards.recipe",
+    ),
 )
 
 

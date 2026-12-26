@@ -8,7 +8,12 @@ import pytest
 
 from tg_launcher.core.runner import Context
 from tg_launcher.core.vision import Detection
-from tg_launcher.desktop.interaction import click_at_client, coords_of, wait_for_visual
+from tg_launcher.desktop.interaction import (
+    click_at_client,
+    coords_of,
+    scroll_at_client,
+    wait_for_visual,
+)
 
 FRAME = np.zeros((60, 60, 3), dtype=np.uint8)
 
@@ -35,6 +40,24 @@ def test_click_at_client_dry_run_does_not_touch_windows() -> None:
     click_at_client(ctx, 10, 20)
     assert ctx.last_click == (10, 20)
     assert ctx.results.get("clicks") is None  # dry-run records no real clicks
+
+
+def test_scroll_at_client_turns_the_wheel_without_clicking() -> None:
+    import fake_win32
+
+    fake_win32.uninstall()
+    state = fake_win32.install()
+    try:
+        ctx = Context(hwnd=4242)
+        scroll_at_client(ctx, 200, 300, -2)
+
+        assert state.wheels == [-2]
+        assert state.clicks == []
+        # The wheel goes to whatever is under the pointer, so the pointer is moved
+        # to the page first, in screen coordinates.
+        assert state.cursor == (200 + state.origin[0], 300 + state.origin[1])
+    finally:
+        fake_win32.uninstall()
 
 
 def test_wait_for_visual_gives_up_without_frames(monkeypatch: pytest.MonkeyPatch) -> None:

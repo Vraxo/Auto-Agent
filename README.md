@@ -52,6 +52,7 @@ tg-launcher --chat "Another Chat"      # open a different chat instead
 tg-launcher --no-chat                  # stop after the account picker
 tg-launcher --list-chats                  # what the chat locator can see right now
 tg-launcher -v --debug                # verbose logs + screenshots of failed matches
+tg-launcher --app rewards             # open the bot's page and collect its reward
 ```
 
 | Option | Meaning |
@@ -70,6 +71,7 @@ tg-launcher -v --debug                # verbose logs + screenshots of failed mat
 | `--chat-click open\|row` | click the row's `Open` button (default) or the row itself |
 | `--chat-button LABEL` | label of the button inside the row (default `open`) |
 | `--chat-timeout SECONDS` | how long to wait for the chat to appear (default `6`) |
+| `--reward-timeout SECONDS` | how long a bot page gets to show the rewards it is scrolled to (default `20`) |
 | `--list-chats` | print the chat titles the locator sees, click nothing |
 | `--click-duration SECONDS` | glide the cursor for this long before each click (default `0`: a jump) |
 | `--click-settle SECONDS` | pause after each click (default `0`) |
@@ -97,6 +99,7 @@ Everything is environment-driven, so nothing has to be edited in source:
 | `TG_CHAT_CLICK` | `open` | `open` presses the row's button, `row` clicks the row |
 | `TG_CHAT_BUTTON` | `open` | label of that button |
 | `TG_CHAT_TIMEOUT` | `6` | seconds to wait for the chat to show up |
+| `TG_REWARD_TIMEOUT` | `20` | seconds a bot page gets to show the rewards it is scrolled to |
 | `TG_CLICK_DURATION` | `0` | cursor glide per click in seconds; `0` jumps straight there |
 | `TG_CLICK_SETTLE` | `0` | pause after each click in seconds |
 | `TG_MATCH_THRESHOLD` | `0.55` | template score in `[0, 1]` |
@@ -196,11 +199,12 @@ nothing has to be picked out of a layer shared with everything else.
 | `unlock/` | the generic passcode-screen unlock: `unlock` (logic, OS-free) and `lockscreen` (the Windows `UnlockIO`) |
 | `chats/` | open a chat by title: `chats` (title matching over UIA snapshots) and `steps` (the step that presses its button) |
 | `launch/` | bring an app to the foreground and act on it: `workflow` plus the composable `actions` |
+| `rewards/` | collect what a bot hands out: `page` (the page's vision model) and `steps` (scroll to the list, press the button, check it took) |
 | `telegram/` | the Telegram recipe: `recipe` (the recipe itself), `steps` (regions/targets), `unlock` (the passcode screen) and `assets/` (the two templates) |
 | `app/` | the entry point: `cli`, `doctor` and the `recipes` registry |
 
 Dependencies only point one way — `core` ← `desktop` ← `unlock`/`chats` ← `launch` ←
-`telegram` ← `app` — so a feature can be read on its own. Windows-only imports are
+`telegram` ← `rewards` ← `app` — so a feature can be read on its own. Windows-only imports are
 lazy or confined to `desktop/`, `unlock/lockscreen` and `telegram/recipe`, which is
 why the whole orchestration can be exercised on Linux (see *Testing*).
 
@@ -278,6 +282,55 @@ name does not match.
 With `--no-chat` the run stops after `first_account`; `-v` adds the note `no chat
 requested: stopping after the account picker`, so a shortened run is never mistaken
 for a chat that failed to open.
+
+### Collecting a bot's reward
+
+`--app rewards` is the same run plus one step: open the bot's page, scroll to the
+rewards, press what is still pressable.
+
+```powershell
+tg-launcher --app rewards --chat "Baraye Azadi App"
+```
+
+The page inside Telegram is a web view — no accessibility tree to read — so it is
+recognised by its shapes, the way a person recognises it. Two of those shapes carry
+the whole model, and neither needs a colour table:
+
+1. **the status icons** — one small mark per card, down the right-hand side, the
+   same tile repeated. They give the cards' rows and, from their spacing, each
+   card's height: that is how "the first card" is known without reading a word of
+   Persian. A page that has not rendered yet has no such column, which is why the
+   loading screen reads as "nothing here yet" rather than as a card list.
+2. **the button** — the solid pill a card draws while it still has something to
+   press. Measured against the card's own background, a filled block scores high
+   and a word or a status glyph does not, so "is there a block?" *is* the
+   claimed-or-not question.
+
+The step scrolls the way a person would: back to the top first (a card is only "the
+first" from up there), then one nudge at a time, looking after each, until the top
+card is on screen whole. What the frame shows is the only input — no page height, no
+pixel counts. Then it presses the first card that still draws a button, and looks
+again to see whether the card stopped drawing it.
+
+```
+19:42:35.010 DEBUG the reward list is in view after 1 scrolls (4 cards)
+19:42:35.010 INFO  the daily reward was already claimed
+19:42:35.030 DEBUG clicked the 75x40 button on card 4 at client (66, 428)
+19:42:35.240 INFO  Claimed another reward
+19:42:35.240 DEBUG Step 6/6 claim_rewards: ok in 1.00s - clicked the 75x40 button on card 4 at client (66, 428); the card no longer offers a button
+```
+
+The daily reward is the page's first card, so on a normal day that is the one
+pressed (`Claimed the daily reward`). When it has already been taken the step says
+so and takes the next card that still offers something — a run that stopped at
+"already done" would quit one card short of what the page clearly still has. When
+nothing is left it says `Every reward was already claimed` and touches nothing, so
+the step is safe to run twice.
+
+What a click did not change is not reported as success: if the card still offers a
+button afterwards, the step fails and says which button it pressed and what it still
+sees. A dry run scrolls — the rewards are below the fold, so it has to — but it
+never clicks, and says which button it would have pressed.
 
 ### What a run looks like
 
@@ -358,6 +411,11 @@ as an "Add account" row) may still count as a row, but never before them.
 * **Lock screen** — recognized by a visual heuristic (accent "Submit" button with
   the passcode underline above and "Log out" below) *and* by UI Automation, whichever
   answers first.
+* **Reward cards** — a card list is a column of the *same* status tile repeated at an
+  even pitch, so a word, a spinner or a loading screen never reads as a list; a card's
+  button is a solid block against the card's own background, so a glyph or a label
+  never reads as a button. Both tests are relative to what surrounds them, which is
+  what makes a light theme read exactly like a dark one.
 
 ## Debugging
 
@@ -399,8 +457,10 @@ pre-commit install      # optional: run all of the above on commit
 
 The test suite installs fake `pywin32` and `uiautomation` modules
 (`tests/fake_win32.py`, `tests/fake_uiautomation.py`) that describe a small fake
-desktop, then feeds synthetic Telegram frames to the **real** workflow. `tests/`
-mirrors the feature folders, so a feature's tests sit next to the code they cover:
+desktop, then feeds synthetic Telegram frames to the **real** workflow
+(`tests/fake_page.py` draws a bot's reward page, in a dark and a light palette).
+`tests/` mirrors the feature folders, so a feature's tests sit next to the code they
+cover:
 
 * `tests/telegram/test_workflow_integration.py` — launches/focuses the window,
   unlocks with the PIN, clicks the menu, the chevron and the account row, and
@@ -413,6 +473,12 @@ mirrors the feature folders, so a feature's tests sit next to the code they cove
 * `tests/core/test_runner.py`, `tests/desktop/test_step_builders.py` — retries,
   optional steps, anchors, skip states, clamping, timeouts, failure hooks, region
   combinators and target actions.
+* `tests/rewards/test_page.py` — the page model: which rows are cards (and which
+  marks merely look like one), which card offers a button, and that a light theme
+  reads the same as a dark one.
+* `tests/rewards/test_steps.py` — the claim step against a page that answers the
+  wheel: it scrolls, presses the right button, notices a claim the page refused, and
+  leaves a page with nothing left alone.
 * `tests/launch/test_actions.py`, `tests/unlock/test_unlock.py`,
   `tests/app/test_recipes.py` — the composition layer: sequences, conditionals,
   retries, typed keys, and the whole unlock flow against a fake `UnlockIO` — no

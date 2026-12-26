@@ -54,6 +54,17 @@ def click_here() -> None:
     win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
 
 
+#: One notch of the wheel, as Windows reports it.
+WHEEL_DELTA = 120
+
+
+def scroll(notches: int) -> None:
+    """Turn the wheel at the cursor; positive scrolls up, negative down."""
+    if not notches:
+        return
+    win32api.mouse_event(win32con.MOUSEEVENTF_WHEEL, 0, 0, int(notches) * WHEEL_DELTA, 0)
+
+
 def smooth_click_at(x: int, y: int, duration: float = 0.0) -> None:
     """Move to screen coordinates ``(x, y)``, then click (instant by default)."""
     smooth_move(x, y, duration=duration)
