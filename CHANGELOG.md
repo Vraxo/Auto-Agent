@@ -6,6 +6,28 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ## [Unreleased]
 
+### Added
+
+* **`--app rewards`: open a bot's page and collect the reward it offers.** The page
+  inside Telegram is a web view, so there is no accessibility tree to read: it is
+  recognised by its shapes instead. A column of the *same* status tile repeated at an
+  even pitch gives the cards' rows and their height — that is how the page's first
+  card is known without reading a word of its Persian title — and a solid pill against
+  the card's own background is the button a card offers while it still has something
+  to press. The step wheels back to the top, then one nudge at a time, looking after
+  each, until the first card is on screen whole; presses its button; and looks again
+  to check the card stopped offering one. `Claimed the daily reward`,
+  `Claimed another reward`, `Every reward was already claimed` are the sentences, and
+  a click that changed nothing is a failure that names the button it pressed rather
+  than a claim it cannot back up. When the daily reward is already taken the step says
+  so (`the daily reward was already claimed`) and takes the next card that still
+  offers something. A dry run scrolls (the rewards are below the fold) but never
+  clicks. Registered as a recipe, so `--app rewards --chat NAME` is the whole command
+  and `--list-steps --app rewards` shows the flow; `--reward-timeout`/`TG_REWARD_TIMEOUT`
+  bounds how long the page gets to render. Reusable pieces: `rewards/page.py` (the page
+  model), `core/detectors.components` (now public, shared with the chat pill) and
+  `desktop.interaction.scroll_at_client` (the wheel, at a point).
+
 ### Changed
 
 * **The run log is a normal application log.** Every line is

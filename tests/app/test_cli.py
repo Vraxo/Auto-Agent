@@ -258,6 +258,32 @@ def test_unknown_chat_click_mode_is_rejected() -> None:
     assert excinfo.value.code == 2
 
 
+def test_the_rewards_flow_needs_a_chat(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_launcher.app.cli import EXIT_USAGE
+    from tg_launcher.core.config import reset_settings
+
+    reset_settings()
+    try:
+        assert main(["--app", "rewards", "--no-chat"]) == EXIT_USAGE
+    finally:
+        reset_settings()
+
+
+def test_the_reward_timeout_option_reaches_settings() -> None:
+    from tg_launcher.app.cli import _apply_overrides
+    from tg_launcher.core.config import get_settings, reset_settings
+
+    reset_settings()
+    try:
+        _apply_overrides(build_parser().parse_args(["--reward-timeout", "45"]))
+        assert get_settings().reward_timeout == 45.0
+
+        _apply_overrides(build_parser().parse_args(["--reward-timeout", "-3"]))
+        assert get_settings().reward_timeout == 0.1
+    finally:
+        reset_settings()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="on Windows it really looks at the app")
 def test_list_chats_needs_windows() -> None:
     assert main(["--list-chats"]) == EXIT_UNSUPPORTED

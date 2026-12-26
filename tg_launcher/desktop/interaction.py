@@ -153,6 +153,27 @@ def move_to_screen(ctx: Any, sx: int, sy: int) -> bool:
     return True
 
 
+def scroll_at_client(ctx: Any, cx: int, cy: int, notches: int) -> None:
+    """Wheel the content under a client point: positive scrolls up, negative down.
+
+    The wheel goes to whatever is under the pointer, and a web view scrolls only
+    while the pointer is over its content, so the pointer is placed first. Unlike
+    a click this also happens in dry-run mode: what a step wants to press is
+    below the fold, and a dry run that never scrolled could not report it.
+    """
+    import win32gui
+
+    from tg_launcher.desktop.mouse import scroll, smooth_move
+    from tg_launcher.desktop.windows import focus_window
+
+    if win32gui.GetForegroundWindow() != ctx.hwnd:
+        focus_window(ctx.hwnd)
+        time.sleep(0.05)
+    sx, sy = win32gui.ClientToScreen(ctx.hwnd, (int(cx), int(cy)))
+    smooth_move(sx, sy)
+    scroll(notches)
+
+
 def click_at_client(
     ctx: Any,
     cx: int,

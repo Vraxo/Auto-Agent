@@ -301,7 +301,7 @@ def row_background(row: np.ndarray, *, fraction: float = 0.5) -> np.ndarray:
     return colours[int(counts.argmax())]
 
 
-def _components(mask: np.ndarray) -> list[tuple[int, int, int, int, int]]:
+def components(mask: np.ndarray) -> list[tuple[int, int, int, int, int]]:
     """4-connected components of ``mask`` as ``(x0, y0, x1, y1, area)``, left to right."""
     h, w = mask.shape
     seen = np.zeros((h, w), dtype=bool)
@@ -354,7 +354,7 @@ def find_row_pill(
         return None
 
     best: tuple[tuple[float, int], RowPill] | None = None
-    for x0, y0, x1, y1, area in _components(mask):
+    for x0, y0, x1, y1, area in components(mask):
         pill_h = y1 - y0 + 1
         pill_w = x1 - x0 + 1
         if not (style.min_height * h <= pill_h <= style.max_height * h):
@@ -402,6 +402,7 @@ __all__ = [
     "PillStyle",
     "RowPill",
     "accent_mask",
+    "components",
     "find_account_in_roi",
     "find_account_rows",
     "find_first_account_in_roi",

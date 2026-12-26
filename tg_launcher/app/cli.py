@@ -12,7 +12,7 @@ from typing import Any
 
 from tg_launcher import __version__
 from tg_launcher.app import recipes
-from tg_launcher.core.config import configure, configure_chat
+from tg_launcher.core.config import configure, configure_chat, get_settings
 
 log = logging.getLogger("tg_launcher")
 
@@ -139,8 +139,8 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "Environment: TG_PASSCODE, TG_DEBUG, TG_LAUNCH_TIMEOUT, TG_STEP_TIMEOUT, "
             "TG_UNLOCK_TIMEOUT, TG_ACCOUNT, TG_CHAT, TG_CHAT_CLICK, TG_CHAT_BUTTON, "
-            "TG_CHAT_TIMEOUT, TG_CLICK_DURATION, TG_CLICK_SETTLE, TG_MATCH_THRESHOLD, "
-            "TG_POLL_INTERVAL, TG_DEBUG_DIR, TG_COLOR."
+            "TG_CHAT_TIMEOUT, TG_REWARD_TIMEOUT, TG_CLICK_DURATION, TG_CLICK_SETTLE, "
+            "TG_MATCH_THRESHOLD, TG_POLL_INTERVAL, TG_DEBUG_DIR, TG_COLOR."
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -223,6 +223,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         metavar="SECONDS",
         help="how long to wait for the chat to appear (default: 6)",
+    )
+    parser.add_argument(
+        "--reward-timeout",
+        type=float,
+        metavar="SECONDS",
+        help="how long a bot page gets to show the rewards it is scrolled to (default: 20)",
     )
     parser.add_argument(
         "--list-chats",
@@ -353,6 +359,8 @@ def _apply_overrides(args: argparse.Namespace) -> None:
         overrides["chat_button"] = args.chat_button.strip() or "open"
     if args.chat_timeout is not None:
         overrides["chat_timeout"] = max(0.1, args.chat_timeout)
+    if args.reward_timeout is not None:
+        overrides["reward_timeout"] = max(0.1, args.reward_timeout)
     if args.click_duration is not None:
         overrides["click_duration"] = max(0.0, args.click_duration)
     if args.click_settle is not None:
@@ -387,6 +395,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _print_apps()
     if args.list_steps:
         return _print_steps(args.app)
+
+    # A missing flag is a usage mistake on any platform, so it is reported before
+    # the platform gate turns the run into "this is not Windows".
+    if args.app == "rewards" and not get_settings().chat:
+        log.error(
+            "the rewards workflow opens a chat before it can collect anything: "
+            "pass --chat NAME (or set TG_CHAT)"
+        )
+        return EXIT_USAGE
 
     if sys.platform != "win32":
         log.error(
