@@ -60,14 +60,19 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Fixed
 
-* **A chat row's action pill is found even though Telegram only draws it on hover.**
-  When the row is there but its button is not, the step puts the cursor on the row
-  and re-reads the accessibility tree before failing (`move_to_screen`: no click, and
-  a dry run leaves the pointer alone). When it still fails, the message names what
-  the row *does* publish — `the row offers "Mute", "Pin" (pass the label you want
-  with --chat-button, or click the row itself with --chat-click row)` — instead of
-  leaving "no open button" as a dead end. An unreadable tree says so and points at
-  `--debug` too.
+* **A chat row's action pill is clicked even though the app never publishes it.**
+  Telegram draws the pill for the row under the pointer, and publishes no control for
+  it: the step used to fail with "its row has no `open` button" while the pill sat in
+  plain sight. It now hovers the pill's place (flush right, mid-height — no click, and
+  a dry run leaves the pointer alone), re-reads the tree, and then clicks where the
+  pill is drawn. `-v` says so: `clicked the pill the row draws (nothing published as
+  a button) at client (441, 942)`. A pill published *over* the row (as a sibling of
+  the list) is found by geometry too: the label must match **and** the rectangle must
+  lie inside the row, so a neighbour's pill is never borrowed. The step still refuses
+  when the row publishes *other* buttons — clicking there could press mute or archive
+  — and says which ones it saw (`the row offers "Mute", "Pin" (pass the label you want
+  with --chat-button, or click the row itself with --chat-click row)`). An unreadable
+  tree says so and points at `--debug` too.
 
 ## [1.6.0]
 

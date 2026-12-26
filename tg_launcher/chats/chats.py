@@ -169,6 +169,40 @@ def _row_action(node: Control, ancestors: tuple[Control, ...], action: str) -> C
     return None
 
 
+def _inside(inner: ScreenRect, outer: ScreenRect, tolerance: int = 4) -> bool:
+    """True when ``inner`` sits inside ``outer`` (a few pixels of slack)."""
+    return (
+        inner[0] >= outer[0] - tolerance
+        and inner[1] >= outer[1] - tolerance
+        and inner[2] <= outer[2] + tolerance
+        and inner[3] <= outer[3] + tolerance
+    )
+
+
+def overlay_action(tree: Control, row_rect: ScreenRect, action: str) -> Control | None:
+    """A control labelled ``action`` drawn *over* ``row_rect``, wherever it hangs.
+
+    Hover pills are sometimes parented to the list or to the window rather than to
+    the row they belong to, so a row can look button-less even though the pill is
+    published as a sibling. The geometry is what makes it safe: only a control that
+    lies inside this row's rectangle counts, so a neighbour's pill cannot be picked
+    up, and a button wins over a label when both match.
+    """
+    want = normalize_title(action)
+    best: tuple[tuple[int, int], Control] | None = None
+    for node, _ancestors in tree.walk():
+        if node is tree or node.rect is None or not node.name:
+            continue
+        if normalize_title(node.name) != want or not _inside(node.rect, row_rect):
+            continue
+        if node.rect == row_rect:
+            continue  # the row itself is named like its own button: not a pill
+        key = (0 if node.entry == "button" else 1, node.area)
+        if best is None or key < best[0]:
+            best = (key, node)
+    return best[1] if best is not None else None
+
+
 def row_buttons(control: Control, *, limit: int = _MAX_NAMED_BUTTONS) -> tuple[str, ...]:
     """Names of the buttons published inside ``control``, in tree order.
 
@@ -222,6 +256,11 @@ def find_chat_row(tree: Control, wanted: str, *, action: str = "open") -> ChatRo
             return ChatRow(node.name, node.rect, button, action)
 
     _score, node, _ancestors = scored[0]
+    if node.rect is not None:
+        # Last chance: the pill may be published over the row instead of inside it.
+        overlay = overlay_action(tree, node.rect, action)
+        if overlay is not None:
+            return ChatRow(node.name, node.rect, overlay, action, buttons=row_buttons(node))
     return ChatRow(node.name, node.rect, buttons=row_buttons(node))
 
 
@@ -261,6 +300,7 @@ __all__ = [
     "find_chat_row",
     "list_chat_titles",
     "normalize_title",
+    "overlay_action",
     "row_buttons",
     "titles_match",
 ]
