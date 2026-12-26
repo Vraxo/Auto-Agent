@@ -117,6 +117,43 @@ def test_report_summary_and_truthiness() -> None:
     assert "no steps ran" in empty.summary().lower()
 
 
+def _step_records(caplog, status: str) -> list[logging.LogRecord]:
+    return [
+        record
+        for record in caplog.records
+        if record.getMessage().startswith("Step ") and f": {status}" in record.getMessage()
+    ]
+
+
+def test_a_failed_step_is_an_error(caplog) -> None:
+    """The line that says why the run broke must survive ``--quiet``."""
+    with caplog.at_level(logging.DEBUG, logger="tg_launcher.core.runner"):
+        run_steps(Context(hwnd=1), [failing_step("chevron")])
+
+    (failed,) = _step_records(caplog, "failed")
+    assert failed.levelno == logging.ERROR
+    assert failed.getMessage().startswith("Step 1/1 chevron: failed in ")
+
+
+def test_a_skipped_step_is_a_warning(caplog) -> None:
+    """Skipped means "wanted to, did not" — worth a warning, not an error."""
+    steps = [Step("unlock", lambda ctx: StepResult(False, "no lock screen"), required=False)]
+    with caplog.at_level(logging.DEBUG, logger="tg_launcher.core.runner"):
+        report = run_steps(Context(hwnd=1), steps)
+
+    (skipped,) = _step_records(caplog, "skipped")
+    assert skipped.levelno == logging.WARNING
+    assert report.ok is True
+
+
+def test_a_good_step_stays_informational(caplog) -> None:
+    with caplog.at_level(logging.DEBUG, logger="tg_launcher.core.runner"):
+        run_steps(Context(hwnd=1), [ok_step("menu", "clicked")])
+
+    (ok,) = _step_records(caplog, "ok")
+    assert ok.levelno == logging.INFO
+
+
 def test_step_logging(caplog) -> None:
     with caplog.at_level(logging.INFO, logger="tg_launcher.core.runner"):
         run_steps(
@@ -124,7 +161,7 @@ def test_step_logging(caplog) -> None:
             [ok_step("menu", "clicked (1,2)"), failing_step("chevron")],
         )
     messages = [record.getMessage() for record in caplog.records]
-    # Numbered, aligned, and named: "  1/2  menu  ok  0.00 s  clicked (1,2)".
+    # Numbered and named: "Step 1/2 menu: ok in 0.00s - clicked (1,2)".
     assert any(
         "1/2" in message and "menu" in message and "clicked (1,2)" in message
         for message in messages

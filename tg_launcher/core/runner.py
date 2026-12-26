@@ -130,6 +130,15 @@ def _run_once(step: Step, ctx: Context) -> StepResult:
     return result
 
 
+#: The level of a step's line mirrors its outcome, so filtering by level keeps the
+#: lines that matter: ``--quiet`` still shows what was skipped and what failed.
+_LEVEL_FOR_STATUS: dict[StepStatus, int] = {
+    "ok": logging.INFO,
+    "skipped": logging.WARNING,
+    "failed": logging.ERROR,
+}
+
+
 def run_steps(
     ctx: Context,
     steps: Sequence[Step],
@@ -177,7 +186,8 @@ def run_steps(
         outcomes.append(outcome)
 
         if log_steps:
-            log.info(
+            log.log(
+                _LEVEL_FOR_STATUS[status],
                 "%s",
                 logfmt.step_line(
                     len(outcomes),

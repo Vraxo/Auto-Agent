@@ -32,8 +32,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-#: ANSI styles per status; ``ok`` is green, ``failed`` bold red, ``skipped`` dim.
-STATUS_STYLES = {"ok": "\033[32m", "failed": "\033[1;31m", "skipped": "\033[2m"}
+#: ANSI styles per status, matching the level each one logs at: green ``ok``
+#: (INFO), yellow ``skipped`` (WARNING), bold red ``failed`` (ERROR).
+STATUS_STYLES = {"ok": "\033[32m", "failed": "\033[1;31m", "skipped": "\033[33m"}
 RESET = "\033[0m"
 
 #: Default cut for long free text, e.g. a chat row title in a message.

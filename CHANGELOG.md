@@ -18,6 +18,12 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
   table's banner, window line and footer are gone (`Starting …`, `Found window …`,
   `Done: 4/5 ok in 1.33s` / `Failed: …`), names are no longer truncated at 22
   characters, and failures no longer switch format when they move to stderr.
+* **A step's log level now matches its outcome.** `ok` stays `INFO`, a step that
+  was skipped because an optional step did not do its job is `WARNING`, and a step
+  that failed is `ERROR` — so `--quiet`, or any level filter, keeps the line that
+  says *why* the run broke, with its detail and the fix in it
+  (`Step 5/5 open_chat "…": failed in 0.34s - its row has no "open" button (use
+  --chat-click row …)`), instead of only the footer's tally.
   Durations lost their inner space (`0.73s`, `1m05s`) so they stay a single field.
 
 * **The package is organised by feature.** `tg_launcher/` used to be one flat
