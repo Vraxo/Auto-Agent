@@ -1,0 +1,293 @@
+"""Tests for the chat step: find the row, click the button inside it.
+
+The fakes give a real window (with a client→screen origin) and a real-looking
+accessibility tree, so these tests prove the click lands on the ``Open`` pill in
+*screen* coordinates rather than on the row.
+"""
+
+from __future__ import annotations
+
+import sys
+
+import fake_uiautomation as fake_uia
+import fake_win32
+import pytest
+
+from tg_launcher.chats import chats
+from tg_launcher.chats import steps as chat_steps
+from tg_launcher.core.config import configure, configure_chat
+from tg_launcher.core.runner import Context
+from tg_launcher.desktop import uia
+
+WINDOW = fake_uia.window(
+    children=[
+        fake_uia.control(
+            "Chats",
+            kind="ListControl",
+            bounds=fake_uia.rect(116, 900, 444, 400),
+            children=[
+                fake_uia.control(
+                    "Baraye Azadi App",
+                    kind="ListItemControl",
+                    bounds=fake_uia.rect(116, 960, 444, 64),
+                    children=[
+                        fake_uia.control(
+                            "Baraye Azadi App",
+                            kind="TextControl",
+                            bounds=fake_uia.rect(140, 968, 280, 22),
+                        ),
+                        fake_uia.control(
+                            "Open", kind="ButtonControl", bounds=fake_uia.rect(480, 994, 70, 22)
+                        ),
+                    ],
+                ),
+                fake_uia.control(
+                    "PishikVPN Bot",
+                    kind="ListItemControl",
+                    bounds=fake_uia.rect(116, 1024, 444, 64),
+                    children=[
+                        fake_uia.control(
+                            "PishikVPN Bot",
+                            kind="TextControl",
+                            bounds=fake_uia.rect(140, 1032, 280, 22),
+                        ),
+                        fake_uia.control(
+                            "Open", kind="ButtonControl", bounds=fake_uia.rect(480, 1058, 70, 22)
+                        ),
+                    ],
+                ),
+                fake_uia.control(
+                    "پارسا",
+                    kind="ListItemControl",
+                    bounds=fake_uia.rect(116, 1088, 444, 64),
+                ),
+            ],
+        )
+    ]
+)
+
+#: Centre of the first row's Open pill: (480+550)//2, (994+1016)//2.
+OPEN_CENTRE = (515, 1005)
+
+
+@pytest.fixture
+def desktop(monkeypatch):
+    """Fake desktop plus a fake accessibility tree; the tree can be removed."""
+    fake_win32.uninstall()
+    fake_uia.uninstall()
+    state = fake_win32.install()
+    automation = fake_uia.install(root=WINDOW)
+    for name in (*fake_win32.DEPENDENT_MODULES, *fake_uia.DEPENDENT_MODULES):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    yield state, automation
+    fake_win32.uninstall()
+    fake_uia.uninstall()
+
+
+def run(step, dry_run: bool = False):
+    return step.fn(Context(hwnd=4242, dry_run=dry_run))
+
+
+def test_clicks_the_open_button_not_the_row(desktop) -> None:
+    state, _ = desktop
+
+    result = run(chat_steps.open_chat_step("Baraye Azadi App"))
+
+    assert result.ok, result.detail
+    assert '"open" button in chat "Baraye Azadi App"' in result.detail
+    assert state.clicks == [OPEN_CENTRE]
+
+
+def test_click_lands_inside_the_button_rectangle(desktop) -> None:
+    state, _ = desktop
+
+    run(chat_steps.open_chat_step("Baraye Azadi App"))
+
+    x, y = state.clicks[0]
+    left, top, right, bottom = (480, 994, 550, 1016)
+    assert left <= x <= right
+    assert top <= y <= bottom
+    # The row is 444 px wide; a row click would have landed near its centre.
+    assert x > (116 + 560) // 2
+
+
+def test_screen_coordinates_are_converted_to_the_client(desktop) -> None:
+    state, _ = desktop
+
+    run(chat_steps.open_chat_step("Baraye Azadi App"))
+
+    x, y = state.clicks[0]
+    assert (x - state.origin[0], y - state.origin[1]) == (OPEN_CENTRE[0] - 100, OPEN_CENTRE[1] - 50)
+
+
+def test_clicking_the_row_is_opt_in(desktop) -> None:
+    state, _ = desktop
+
+    result = run(chat_steps.open_chat_step("پارسا", click="row"))
+
+    assert result.ok, result.detail
+    assert state.clicks == [((116 + 560) // 2, (1088 + 1152) // 2)]
+
+
+def test_row_without_a_button_fails_with_a_hint(desktop) -> None:
+    state, _ = desktop
+
+    result = run(chat_steps.open_chat_step("پارسا"))
+
+    assert not result.ok
+    assert "--chat-click row" in result.detail
+    assert state.clicks == []
+
+
+def test_missing_chat_fails_and_lists_what_it_saw(desktop) -> None:
+    state, _ = desktop
+    configure(chat_timeout=0.05)
+
+    result = run(chat_steps.open_chat_step("Azkaban Support"))
+
+    assert not result.ok
+    assert "Azkaban Support" in result.detail
+    assert "Baraye Azadi App" in result.detail
+    assert state.clicks == []
+
+
+def test_unreadable_tree_is_reported_as_such(desktop) -> None:
+    _state, automation = desktop
+    automation.root = None  # ControlFromHandle → empty fake control, no children
+    configure(chat_timeout=0.05)
+
+    result = run(chat_steps.open_chat_step("Baraye Azadi App"))
+
+    assert not result.ok
+    assert "not found" in result.detail
+
+
+def test_dry_run_locates_without_clicking(desktop) -> None:
+    state, _ = desktop
+
+    result = run(chat_steps.open_chat_step("Baraye Azadi App"), dry_run=True)
+
+    assert result.ok
+    assert "dry-run" in result.detail
+    assert str(OPEN_CENTRE) in result.detail  # screen coordinates in the message
+    assert state.clicks == []
+
+
+def test_the_clicked_chat_is_recorded_on_the_context(desktop) -> None:
+    ctx = Context(hwnd=4242)
+
+    result = chat_steps.open_chat_step("Baraye Azadi App").fn(ctx)
+
+    assert result.ok
+    assert ctx.results["chat"] == "Baraye Azadi App"
+    assert '"open"' in ctx.results["chat_clicked"]
+    assert ctx.last_click is not None
+
+
+def test_a_custom_button_label_is_honoured(desktop) -> None:
+    state, automation = desktop
+    automation.root = fake_uia.window(
+        children=[
+            fake_uia.control(
+                "Baraye Azadi App",
+                kind="ListItemControl",
+                bounds=fake_uia.rect(116, 960, 444, 64),
+                children=[
+                    fake_uia.control(
+                        "باز کردن", kind="ButtonControl", bounds=fake_uia.rect(480, 994, 70, 22)
+                    )
+                ],
+            )
+        ]
+    )
+
+    result = run(chat_steps.open_chat_step("Baraye Azadi App", button="باز کردن"))
+
+    assert result.ok, result.detail
+    assert state.clicks == [OPEN_CENTRE]
+
+
+def test_find_chat_and_list_chats_helpers(desktop) -> None:
+    row = chat_steps.find_chat(4242, "Baraye Azadi App")
+
+    assert row is not None
+    assert isinstance(row, chats.ChatRow)
+    assert row.action is not None
+    assert chat_steps.list_chats(4242) == ["Baraye Azadi App", "PishikVPN Bot", "پارسا"]
+
+
+def test_helpers_do_not_crash_without_a_tree(desktop) -> None:
+    _state, automation = desktop
+    automation.root = None
+
+    assert chat_steps.find_chat(4242, "Baraye Azadi App") is None
+    assert chat_steps.list_chats(4242) == []
+    assert isinstance(uia.window_tree(4242), uia.Control)
+
+
+# --- recipe wiring --------------------------------------------------------
+
+
+def test_recipe_ends_with_the_chat_step_by_default(desktop) -> None:
+    """Opening this chat *is* the workflow, so it needs no flag."""
+    from tg_launcher.telegram.recipe import build_workflow
+
+    names = [step.name for step in build_workflow().steps]
+
+    assert len(names) == 5
+    assert names[:4] == ["unlock", "menu", "chevron", "first_account"]
+    assert names[-1] == 'open_chat "Baraye Azadi App"'
+
+
+def test_no_chat_stops_at_the_accounts(desktop) -> None:
+    from tg_launcher.telegram.recipe import build_workflow
+
+    configure_chat(None)
+
+    names = [step.name for step in build_workflow().steps]
+
+    assert len(names) == 4
+    assert not any(name.startswith("open_chat") for name in names)
+
+
+def test_another_chat_can_be_named(desktop) -> None:
+    from tg_launcher.telegram.recipe import build_workflow
+
+    configure(chat="PishikVPN Bot")
+
+    names = [step.name for step in build_workflow().steps]
+
+    assert names[-1] == 'open_chat "PishikVPN Bot"'
+
+
+def test_recipe_says_when_the_chat_step_is_off(desktop, caplog) -> None:
+    """A four-step run must explain itself: nothing is wrong, the chat was turned off."""
+    from tg_launcher.telegram.recipe import build_workflow
+
+    configure_chat(None)
+    with caplog.at_level("INFO", logger="tg_launcher.telegram.recipe"):
+        build_workflow()
+
+    assert "no chat requested" in caplog.text
+    assert "--no-chat" in caplog.text
+
+
+def test_recipe_is_quiet_when_a_chat_is_configured(desktop, caplog) -> None:
+    from tg_launcher.telegram.recipe import build_workflow
+
+    with caplog.at_level("INFO", logger="tg_launcher.telegram.recipe"):
+        build_workflow()
+
+    assert "no chat requested" not in caplog.text
+
+
+def test_step_is_required_by_default() -> None:
+    assert chat_steps.open_chat_step("Baraye Azadi App").required is True
+    assert chat_steps.open_chat_step("x", required=False).required is False
+
+
+def test_long_titles_are_shortened_in_the_step_name() -> None:
+    step = chat_steps.open_chat_step("Baraye Azadi App " * 5)
+
+    assert len(step.name) < 60
+    assert "…" not in step.name  # no ellipsis, just a cut

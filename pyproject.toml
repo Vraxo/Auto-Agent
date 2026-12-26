@@ -42,7 +42,7 @@ dev = [
 ]
 
 [project.scripts]
-tg-launcher = "tg_launcher.cli:main"
+tg-launcher = "tg_launcher.app.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/Vraxo/Auto-Agent"
@@ -88,15 +88,15 @@ source = ["tg_launcher"]
 branch = true
 omit = [
   # Windows-only modules: exercised on a real desktop, not in CI.
-  "tg_launcher/capture.py",
-  "tg_launcher/debug.py",
-  "tg_launcher/dpi.py",
-  "tg_launcher/lockscreen.py",
-  "tg_launcher/mouse.py",
-  "tg_launcher/telegram.py",
-  "tg_launcher/telegram_unlock.py",
-  "tg_launcher/windows.py",
-  "tg_launcher/workflow.py",
+  "tg_launcher/desktop/capture.py",
+  "tg_launcher/desktop/debug.py",
+  "tg_launcher/desktop/dpi.py",
+  "tg_launcher/desktop/mouse.py",
+  "tg_launcher/desktop/windows.py",
+  "tg_launcher/launch/workflow.py",
+  "tg_launcher/telegram/recipe.py",
+  "tg_launcher/telegram/unlock.py",
+  "tg_launcher/unlock/lockscreen.py",
 ]
 
 [tool.coverage.report]

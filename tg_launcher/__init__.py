@@ -23,11 +23,11 @@ __all__ = ["__version__", "launch_telegram", "launch_telegram_report"]
 def __getattr__(name: str) -> Any:
     """Lazily expose the Telegram recipe (it needs Windows to import)."""
     if name == "launch_telegram":
-        from .telegram import launch_telegram
+        from tg_launcher.telegram.recipe import launch_telegram
 
         return launch_telegram
     if name == "launch_telegram_report":
-        from .telegram import launch_telegram_report
+        from tg_launcher.telegram.recipe import launch_telegram_report
 
         return launch_telegram_report
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -11,7 +11,8 @@ from collections.abc import Iterator
 
 import pytest
 
-from tg_launcher import config, process
+from tg_launcher.core import config
+from tg_launcher.desktop import process
 
 
 @pytest.fixture(autouse=True)

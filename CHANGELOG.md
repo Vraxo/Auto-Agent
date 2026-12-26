@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format loosely
 follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+* **The package is organised by feature.** `tg_launcher/` used to be one flat
+  folder of 28 modules mixing pure logic, Windows I/O, recipes and the CLI; it is
+  now `core/` (the shared, OS-free engine), `desktop/` (Windows automation),
+  `unlock/`, `chats/`, `launch/`, `telegram/` (one folder per feature, templates
+  included) and `app/` (CLI, doctor, registry). Import paths follow the folders —
+  `tg_launcher.telegram` is now `tg_launcher.telegram.recipe`,
+  `tg_launcher.capture` is `tg_launcher.desktop.capture`, `tg_launcher.workflow` is
+  `tg_launcher.launch.workflow`, and so on — so code that imported those modules
+  directly needs the new path. Nothing else moved: the commands
+  (`python -m tg_launcher`, `tg-launcher`, `automate.py`),
+  `from tg_launcher import launch_telegram`, the settings and the build are
+  unchanged. `tests/` mirrors the new folders.
+
 ## [1.6.0]
 
 ### Changed

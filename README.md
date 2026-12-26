@@ -134,9 +134,9 @@ Steps are cheap to build, so a recipe is written by combining pieces instead of
 writing control flow:
 
 ```python
-from tg_launcher.actions import click_step, sequence, when, with_retries, press_keys
-from tg_launcher.steps import wait_target, fractional_rect, centered_rect
-from tg_launcher.unlock import PasscodeScreen, unlock_step
+from tg_launcher.launch.actions import click_step, sequence, when, with_retries, press_keys
+from tg_launcher.desktop.steps import wait_target, fractional_rect, centered_rect
+from tg_launcher.unlock.unlock import PasscodeScreen, unlock_step
 
 MY_SCREEN = PasscodeScreen(detector=my_lock_detector, uia_checks=MY_CONTROLS)
 
@@ -179,21 +179,30 @@ be exercised with fakes. Regions can be described as fractions of the window
 survive resizing. Detection thresholds live in `LockScreenStyle` (defaults in
 `DEFAULT_LOCK_SCREEN_STYLE`), so another app's accent colour is a parameter.
 
-Adding an app means adding a module with `build_workflow()` and one entry in
-`tg_launcher/recipes.py` — the CLI picks it up (`--app`, `--list-apps`) with no
-changes to itself.
+Adding an app means adding a folder for its recipe (`build_workflow()`) with one
+entry in the registry (`tg_launcher/app/recipes.py`) — the CLI picks it up (`--app`,
+`--list-apps`) with no changes to itself.
 
 ### Module map
 
-| Layer | Modules | Runs on |
-|---|---|---|
-| Pure logic | `geometry`, `vision`, `detectors`, `unlock`, `actions`, `runner`, `steps`, `locator`, `process`, `config`, `uia` (tree records), `chats` (title matching), `logfmt` (run log) | any OS — unit-tested in CI |
-| Windows I/O | `capture`, `mouse`, `windows`, `dpi`, `lockscreen`, `interaction`, `debug` | Windows |
-| Recipes | `telegram_steps` (detectors/targets), `telegram_unlock` (screen), `telegram_chats` (open by name), `telegram`, `recipes`, `workflow` | mixed |
-| UX | `cli`, `doctor`, `__main__` | any OS |
+`tg_launcher/` is organised **by feature**: every folder is one feature (or `core/`),
+so adding an app means adding a folder and dropping one means deleting a folder —
+nothing has to be picked out of a layer shared with everything else.
 
-Windows-only imports are lazy or confined to the I/O layer, which is why the
-whole orchestration can be exercised on Linux (see *Testing*).
+| Folder | What lives there |
+|---|---|
+| `core/` | the shared, OS-free engine: `config`, `geometry`, `logfmt`, `runner` (steps/report), `vision` (template matching), `detectors` (frame heuristics) |
+| `desktop/` | Windows desktop automation: `capture`, `windows`, `mouse`, `dpi`, `process`, `locator`, `uia`, `debug`, `interaction`, and `steps` (declarative click targets) |
+| `unlock/` | the generic passcode-screen unlock: `unlock` (logic, OS-free) and `lockscreen` (the Windows `UnlockIO`) |
+| `chats/` | open a chat by title: `chats` (title matching over UIA snapshots) and `steps` (the step that presses its button) |
+| `launch/` | bring an app to the foreground and act on it: `workflow` plus the composable `actions` |
+| `telegram/` | the Telegram recipe: `recipe` (the recipe itself), `steps` (regions/targets), `unlock` (the passcode screen) and `assets/` (the two templates) |
+| `app/` | the entry point: `cli`, `doctor` and the `recipes` registry |
+
+Dependencies only point one way — `core` ← `desktop` ← `unlock`/`chats` ← `launch` ←
+`telegram` ← `app` — so a feature can be read on its own. Windows-only imports are
+lazy or confined to `desktop/`, `unlock/lockscreen` and `telegram/recipe`, which is
+why the whole orchestration can be exercised on Linux (see *Testing*).
 
 ### Clicks are instant
 
@@ -308,7 +317,7 @@ Frequent causes and fixes:
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| "neither menu button nor open drawer detected" | templates predate a Telegram redesign, or the window is too small | recapture `tg_launcher/assets/menu_button.png`, keep the window ≥ 900×700 |
+| "neither menu button nor open drawer detected" | templates predate a Telegram redesign, or the window is too small | recapture `tg_launcher/telegram/assets/menu_button.png`, keep the window ≥ 900×700 |
 | "passcode typed but the lock screen is still visible" | wrong passcode | set `TG_PASSCODE` |
 | a chat is not found | run `--list-chats` (or `--list-steps`) to see the titles the accessibility tree exposes; `--debug` dumps the tree when the step fails | widen the match with a distinctive fragment of the title, or pass `--chat-button` if the button is not labelled `Open` |
 | the wrong account opens | the account list is read top to bottom; the click lands on the row, not on a stored "account 1" | pick the row explicitly with `--account N` (the step log says `clicked account 1 of 3 at (x,y)`). With `--debug` you also get `debug/*_account_rows.png` — the region with every detected row numbered — and `*account_roi*.png` when the step fails |
@@ -331,19 +340,24 @@ pre-commit install      # optional: run all of the above on commit
 
 The test suite installs fake `pywin32` and `uiautomation` modules
 (`tests/fake_win32.py`, `tests/fake_uiautomation.py`) that describe a small fake
-desktop, then feeds synthetic Telegram frames to the **real** workflow:
+desktop, then feeds synthetic Telegram frames to the **real** workflow. `tests/`
+mirrors the feature folders, so a feature's tests sit next to the code they cover:
 
-* `test_workflow_integration.py` — launches/focuses the window, unlocks with the
-  PIN, clicks the menu, the chevron and the account row, and asserts the cursor
-  landed inside each element (including the client→screen conversion).
-* `test_detectors.py`, `test_telegram_steps.py` — the lock-screen and
-  account-row heuristics against synthesized frames, plus the real template assets.
-* `test_vision.py` — matching, scaling, flipping, caching and the uniform-template guard.
-* `test_runner.py`, `test_steps.py` — retries, optional steps, anchors, skip states,
-  clamping, timeouts, failure hooks, region combinators and target actions.
-* `test_actions.py`, `test_unlock.py`, `test_recipes.py` — the composition layer:
-  sequences, conditionals, retries, typed keys, and the whole unlock flow against
-  a fake `UnlockIO` — no desktop, screenshots or cursor needed.
+* `tests/telegram/test_workflow_integration.py` — launches/focuses the window,
+  unlocks with the PIN, clicks the menu, the chevron and the account row, and
+  asserts the cursor landed inside each element (including the client→screen
+  conversion).
+* `tests/core/test_detectors.py`, `tests/telegram/test_targets.py` — the lock-screen
+  and account-row heuristics against synthesized frames, plus the real template assets.
+* `tests/core/test_vision.py` — matching, scaling, flipping, caching and the
+  uniform-template guard.
+* `tests/core/test_runner.py`, `tests/desktop/test_step_builders.py` — retries,
+  optional steps, anchors, skip states, clamping, timeouts, failure hooks, region
+  combinators and target actions.
+* `tests/launch/test_actions.py`, `tests/unlock/test_unlock.py`,
+  `tests/app/test_recipes.py` — the composition layer: sequences, conditionals,
+  retries, typed keys, and the whole unlock flow against a fake `UnlockIO` — no
+  desktop, screenshots or cursor needed.
 
 Windows-only modules are excluded from coverage accounting (`pyproject.toml`):
 their behaviour is verified on a real desktop, and structurally by the fakes.

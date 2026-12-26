@@ -139,14 +139,14 @@ FAKE_MODULES = (
 
 #: Modules that capture the fakes at import time; dropped after a faked test.
 DEPENDENT_MODULES = (
-    "tg_launcher.capture",
-    "tg_launcher.debug",
-    "tg_launcher.lockscreen",
-    "tg_launcher.mouse",
-    "tg_launcher.telegram",
-    "tg_launcher.telegram_unlock",
-    "tg_launcher.windows",
-    "tg_launcher.workflow",
+    "tg_launcher.desktop.capture",
+    "tg_launcher.desktop.debug",
+    "tg_launcher.unlock.lockscreen",
+    "tg_launcher.desktop.mouse",
+    "tg_launcher.telegram.recipe",
+    "tg_launcher.telegram.unlock",
+    "tg_launcher.desktop.windows",
+    "tg_launcher.launch.workflow",
 )
 
 
