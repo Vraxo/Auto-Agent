@@ -114,11 +114,11 @@ def install(on_send_keys: Any = None, root: FakeControl | None = None) -> FakeAu
 
 #: Modules that bind the fake at import time.
 DEPENDENT_MODULES = (
-    "tg_launcher.debug",
-    "tg_launcher.lockscreen",
-    "tg_launcher.telegram",
-    "tg_launcher.telegram_unlock",
-    "tg_launcher.uia",
+    "tg_launcher.desktop.debug",
+    "tg_launcher.unlock.lockscreen",
+    "tg_launcher.telegram.recipe",
+    "tg_launcher.telegram.unlock",
+    "tg_launcher.desktop.uia",
 )
 
 
