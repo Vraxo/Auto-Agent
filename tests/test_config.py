@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from tg_launcher import config
-from tg_launcher.config import Settings
+from tg_launcher.config import DEFAULT_CHAT, Settings
 
 
 def test_defaults_without_environment() -> None:
@@ -109,9 +109,10 @@ def test_click_timing_from_the_environment() -> None:
         assert Settings.from_env({"TG_CLICK_DURATION": raw}).click_duration == 0.0
 
 
-def test_chat_is_off_by_default() -> None:
+def test_the_workflow_chat_is_the_default() -> None:
     settings = Settings.from_env({})
-    assert settings.chat is None
+    assert settings.chat == DEFAULT_CHAT
+    assert settings.chat == "Baraye Azadi App"
     assert settings.chat_click == "open"
     assert settings.chat_button == "open"
     assert settings.chat_timeout == pytest.approx(6.0)
@@ -122,7 +123,8 @@ def test_chat_from_the_environment() -> None:
     assert settings.chat == "Baraye Azadi App"
 
 
-def test_blank_chat_means_none() -> None:
+def test_blank_chat_turns_the_step_off() -> None:
+    """An empty TG_CHAT is an explicit "stop at the accounts", not "use the default"."""
     for raw in ("", "   "):
         assert Settings.from_env({"TG_CHAT": raw}).chat is None
 

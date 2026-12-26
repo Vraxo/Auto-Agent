@@ -14,6 +14,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from . import logfmt
+from .config import get_settings
+
 log = logging.getLogger(__name__)
 
 StepStatus = Literal["ok", "failed", "skipped"]
@@ -96,14 +99,23 @@ class RunReport:
         return self.ok
 
     def summary(self) -> str:
+        """One line describing the run, in the same shape the log uses."""
+        return self._footer(include_label=True)
+
+    def tally(self) -> str:
+        """The footer without its "done"/"failed" label (for level-styled output)."""
+        return self._footer(include_label=False)
+
+    def _footer(self, *, include_label: bool) -> str:
         if not self.outcomes:
-            return "No steps ran (the app never became ready)."
-        total = len(self.outcomes)
-        failed = len(self.failed)
-        if self.ok:
-            return f"All {total} steps completed in {self.elapsed_ms:.0f} ms."
-        names = ", ".join(outcome.name for outcome in self.failed)
-        return f"{failed}/{total} steps failed ({names}) after {self.elapsed_ms:.0f} ms."
+            return "no steps ran (the app never became ready)"
+        return logfmt.summary_line(
+            [outcome.status for outcome in self.outcomes],
+            self.elapsed_ms / 1000,
+            skipped=[outcome.name for outcome in self.outcomes if outcome.status == "skipped"],
+            failed=[outcome.name for outcome in self.failed],
+            include_label=include_label,
+        )
 
 
 def _run_once(step: Step, ctx: Context) -> StepResult:
@@ -132,6 +144,8 @@ def run_steps(
     """
     started = time.perf_counter()
     outcomes: list[StepOutcome] = []
+    width = logfmt.name_width(step.name for step in steps)
+    color = get_settings().color
 
     for step in steps:
         step_started = time.perf_counter()
@@ -164,10 +178,20 @@ def run_steps(
         outcomes.append(outcome)
 
         if log_steps:
-            label = {"ok": "ok", "failed": "FAILED", "skipped": "skipped"}[status]
-            detail = f" — {result.detail}" if result.detail else ""
-            retries = f", {attempts} attempts" if attempts > 1 else ""
-            log.info("[%s] %s (%.0f ms%s)%s", step.name, label, elapsed_ms, retries, detail)
+            log.info(
+                "%s",
+                logfmt.step_line(
+                    len(outcomes),
+                    len(steps),
+                    step.name,
+                    status,
+                    elapsed_ms / 1000,
+                    result.detail,
+                    attempts=attempts,
+                    width=width,
+                    color=color,
+                ),
+            )
 
         if status == "failed":
             if result.fatal and not step.required:
@@ -177,5 +201,11 @@ def run_steps(
     total_ms = (time.perf_counter() - started) * 1000
     report = RunReport(tuple(outcomes), total_ms)
     if log_steps:
-        log.info(report.summary())
+        log.info("%s", logfmt.blank())
+        if report.ok:
+            log.info("%s", report.summary())
+        else:
+            # Warnings and errors go to stderr, which is all `--quiet` keeps, and
+            # the level already says "failed" — the tally need not repeat it.
+            log.error("%s", report.tally())
     return report

@@ -47,7 +47,7 @@ def build_workflow() -> Workflow:
         click(account_target(settings.account_index)),
     ]
     if settings.chat:
-        # Additive: without --chat/TG_CHAT the recipe stops at the account picker.
+        # The chat step is part of this workflow; --no-chat turns it off.
         steps.append(
             open_chat_step(
                 settings.chat,
@@ -58,7 +58,7 @@ def build_workflow() -> Workflow:
     else:
         log.info(
             "no chat requested: stopping after the account picker "
-            "(add --chat NAME or TG_CHAT to open one)"
+            "(drop --no-chat / set TG_CHAT to open one)"
         )
     return Workflow(app=TELEGRAM, steps=steps)
 

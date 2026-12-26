@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from collections.abc import Sequence
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from . import __version__, recipes
-from .config import configure, get_settings, set_settings
+from .config import configure, configure_chat, get_settings
 
 log = logging.getLogger("tg_launcher")
 
@@ -29,6 +29,41 @@ _installed_handlers: list[logging.Handler] = []
 class _BelowWarning(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         return record.levelno < logging.WARNING
+
+
+def _color_requested() -> bool | None:
+    """What ``TG_COLOR`` asks for, or ``None`` when it does not say."""
+    raw = os.environ.get("TG_COLOR")
+    if raw is None or not raw.strip():
+        return None
+    value = raw.strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    return None  # nonsense falls back to "is a terminal watching?"
+
+
+def use_color(stream: object, *, no_color: bool = False, windows: bool | None = None) -> bool:
+    """Decide whether the run log should be coloured.
+
+    Precedence: ``--no-color`` → ``NO_COLOR`` → ``TG_COLOR`` → "is anyone
+    watching a terminal?". On Windows the terminal must also be one that
+    understands ANSI escapes, which is opt-in per console — hence ``windows``,
+    which lets tests say which platform they mean instead of patching
+    ``os.name`` (that would turn every ``Path`` into a ``PosixPath``).
+    """
+    if no_color or os.environ.get("NO_COLOR") is not None:
+        return False
+    requested = _color_requested()
+    if requested is not None:
+        return requested
+    isatty = getattr(stream, "isatty", None)
+    if not callable(isatty) or not isatty():
+        return False
+    if not (os.name == "nt" if windows is None else windows):
+        return True
+    return any(os.environ.get(name) for name in ("WT_SESSION", "TERM", "ANSICON"))
 
 
 def configure_logging(verbose: bool = False, quiet: bool = False) -> None:
@@ -70,7 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Environment: TG_PASSCODE, TG_DEBUG, TG_LAUNCH_TIMEOUT, TG_STEP_TIMEOUT, "
             "TG_UNLOCK_TIMEOUT, TG_ACCOUNT, TG_CHAT, TG_CHAT_CLICK, TG_CHAT_BUTTON, "
             "TG_CHAT_TIMEOUT, TG_CLICK_DURATION, TG_CLICK_SETTLE, TG_MATCH_THRESHOLD, "
-            "TG_POLL_INTERVAL, TG_DEBUG_DIR."
+            "TG_POLL_INTERVAL, TG_DEBUG_DIR, TG_COLOR."
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -105,6 +140,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="verbose logging plus screenshots of failed matches (TG_DEBUG=1)",
     )
+    parser.add_argument(
+        "--no-color",
+        action="store_true",
+        help="never colour the run log (NO_COLOR and TG_COLOR also work)",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="debug-level logging")
     parser.add_argument("-q", "--quiet", action="store_true", help="only warnings and errors")
     parser.add_argument(
@@ -121,7 +161,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--chat",
         metavar="NAME",
-        help="after the account picker, open the chat with this title (TG_CHAT)",
+        help="after the account picker, open this chat instead of the default one (TG_CHAT)",
+    )
+    parser.add_argument(
+        "--no-chat",
+        action="store_true",
+        help="stop after the account picker instead of opening the chat",
     )
     parser.add_argument(
         "--chat-click",
@@ -260,6 +305,8 @@ def _apply_overrides(args: argparse.Namespace) -> None:
             overrides["chat"] = name
         else:
             clear_chat = True
+    if args.no_chat:
+        clear_chat = True
     if args.chat_click is not None:
         overrides["chat_click"] = args.chat_click
     if args.chat_button is not None:
@@ -281,9 +328,9 @@ def _apply_overrides(args: argparse.Namespace) -> None:
         overrides["debug_dir"] = Path(args.debug_dir).expanduser()
     if args.debug:
         overrides["debug"] = True
-    settings = configure(**overrides)
+    configure(**overrides)
     if clear_chat:
-        settings = set_settings(replace(settings, chat=None))
+        configure_chat(None)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -291,6 +338,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     configure_logging(verbose=args.verbose or args.debug, quiet=args.quiet)
     _apply_overrides(args)
+    if use_color(sys.stdout, no_color=args.no_color):
+        configure(color=True)
 
     if args.doctor:
         return _print_doctor()

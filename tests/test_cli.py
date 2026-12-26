@@ -171,6 +171,39 @@ def test_chat_options_override_the_setting() -> None:
         reset_settings()
 
 
+def test_the_default_run_opens_the_workflow_chat() -> None:
+    from tg_launcher.cli import _apply_overrides
+    from tg_launcher.config import DEFAULT_CHAT, get_settings, reset_settings
+
+    reset_settings()
+    try:
+        args = build_parser().parse_args([])
+        assert args.chat is None
+        assert args.no_chat is False
+
+        _apply_overrides(args)
+        assert get_settings().chat == DEFAULT_CHAT
+        assert get_settings().chat == "Baraye Azadi App"
+    finally:
+        reset_settings()
+
+
+def test_no_chat_flag_turns_the_chat_step_off() -> None:
+    from tg_launcher.cli import _apply_overrides
+    from tg_launcher.config import get_settings, reset_settings
+
+    reset_settings()
+    try:
+        _apply_overrides(build_parser().parse_args(["--no-chat"]))
+        assert get_settings().chat is None
+
+        # Naming a chat wins over the opt-out, so the flags can be layered.
+        _apply_overrides(build_parser().parse_args(["--no-chat", "--chat", "PishikVPN Bot"]))
+        assert get_settings().chat is None  # --no-chat is applied last on purpose
+    finally:
+        reset_settings()
+
+
 def test_unknown_chat_click_mode_is_rejected() -> None:
     with pytest.raises(SystemExit) as excinfo:
         build_parser().parse_args(["--chat-click", "double"])
@@ -180,3 +213,78 @@ def test_unknown_chat_click_mode_is_rejected() -> None:
 @pytest.mark.skipif(sys.platform == "win32", reason="on Windows it really looks at the app")
 def test_list_chats_needs_windows() -> None:
     assert main(["--list-chats"]) == EXIT_UNSUPPORTED
+
+
+class _Stream:
+    """A stand-in for stdout: ``isatty`` is the only thing the colour check needs."""
+
+    def __init__(self, tty: bool) -> None:
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        return self._tty
+
+
+def test_colour_needs_a_terminal(monkeypatch) -> None:
+    from tg_launcher.cli import use_color
+
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("TG_COLOR", raising=False)
+
+    assert use_color(_Stream(tty=True), windows=False) is True
+    assert use_color(_Stream(tty=False), windows=False) is False
+    assert use_color(_Stream(tty=True), no_color=True, windows=False) is False
+
+
+def test_an_old_windows_console_gets_no_colour(monkeypatch) -> None:
+    """Without ANSI support the escapes would show up as literal garbage."""
+    from tg_launcher.cli import use_color
+
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("TG_COLOR", raising=False)
+    for name in ("WT_SESSION", "TERM", "ANSICON"):
+        monkeypatch.delenv(name, raising=False)
+
+    assert use_color(_Stream(tty=True), windows=True) is False
+    monkeypatch.setenv("WT_SESSION", "1")
+    assert use_color(_Stream(tty=True), windows=True) is True
+
+
+def test_no_color_environment_variable_wins(monkeypatch) -> None:
+    from tg_launcher.cli import use_color
+
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("TG_COLOR", "1")
+
+    assert use_color(_Stream(tty=True), windows=False) is False
+
+
+def test_tg_color_forces_colour_on_or_off(monkeypatch) -> None:
+    from tg_launcher.cli import use_color
+
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TG_COLOR", "1")
+    assert use_color(_Stream(tty=False), windows=False) is True  # to a file, on purpose
+
+    monkeypatch.setenv("TG_COLOR", "0")
+    assert use_color(_Stream(tty=True), windows=False) is False
+
+    # Nonsense means "you decide", which is the terminal question again.
+    monkeypatch.setenv("TG_COLOR", "maybe")
+    assert use_color(_Stream(tty=True), windows=False) is True
+
+
+def test_no_color_flag_reaches_the_settings(monkeypatch) -> None:
+    from tg_launcher.config import get_settings, reset_settings
+
+    reset_settings()
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TG_COLOR", "1")
+    try:
+        assert main(["--no-color", "--list-apps"]) == EXIT_OK
+        assert get_settings().color is False
+
+        assert main(["--list-apps"]) == EXIT_OK
+        assert get_settings().color is True
+    finally:
+        reset_settings()

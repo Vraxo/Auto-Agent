@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from . import __version__, logfmt
 from .actions import click_step, to_step
 from .config import get_settings
 from .dpi import set_dpi_awareness
@@ -52,6 +53,15 @@ class Workflow:
         """Bring the app up and run every step; returns a detailed report."""
         settings = get_settings()
         timeout = settings.launch_timeout if self.launch_timeout is None else self.launch_timeout
+        log.info(
+            "%s",
+            logfmt.header_line(
+                __version__,
+                self.app.launcher_name.lower(),
+                len(self.steps),
+                dry_run=dry_run,
+            ),
+        )
         ctx = ensure_app_ready(self.app, timeout=timeout, dry_run=dry_run)
         if ctx is None:
             return RunReport()
@@ -162,7 +172,8 @@ def ensure_app_ready(
         return None
 
     width, height = get_client_size(hwnd)
-    log.info("%s window focused (client %dx%d)", spec.launcher_name, width, height)
+    note = "launched" if launched else "focused"
+    log.info("%s", logfmt.window_line(spec.launcher_name, (width, height), note))
     time.sleep(0.1)
 
     return Context(hwnd=hwnd, launched=launched, dry_run=dry_run)

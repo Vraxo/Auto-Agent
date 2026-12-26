@@ -106,14 +106,15 @@ def test_report_summary_and_truthiness() -> None:
     bad = run_steps(Context(hwnd=1), [failing_step()], log_steps=False)
     assert bool(good) is True
     assert bool(bad) is False
-    assert "1 steps completed" in good.summary() or "1 step" in good.summary()
+    assert "1/1 ok" in good.summary()
     assert "bad" in bad.summary()
+    assert bad.summary().startswith("failed")
 
     # Nothing ran: that is not a success (e.g. the app never became ready).
     empty = RunReport()
     assert empty.ok is False
     assert bool(empty) is False
-    assert "No steps ran" in empty.summary()
+    assert "no steps ran" in empty.summary().lower()
 
 
 def test_step_logging(caplog) -> None:
@@ -123,9 +124,16 @@ def test_step_logging(caplog) -> None:
             [ok_step("menu", "clicked (1,2)"), failing_step("chevron")],
         )
     messages = [record.getMessage() for record in caplog.records]
-    assert any("[menu] ok" in message and "clicked (1,2)" in message for message in messages)
-    assert any("[chevron] FAILED" in message for message in messages)
-    assert any("failed" in message.lower() for message in messages)
+    # Numbered, aligned, and named: "  1/2  menu  ok ... clicked (1,2)".
+    assert any(
+        "1/2" in message and "menu" in message and "clicked (1,2)" in message
+        for message in messages
+    )
+    assert any(
+        "2/2" in message and "chevron" in message and "failed" in message for message in messages
+    )
+    # The footer tallies the run and names the step that broke.
+    assert any("1/2 ok" in message and "chevron" in message for message in messages)
 
 
 def test_optional_step_failure_is_skipped_and_the_run_continues() -> None:
@@ -169,4 +177,32 @@ def test_fatal_failure_stops_the_run_even_when_optional(caplog) -> None:
 def test_fatal_failure_reports_the_step_name_in_the_summary() -> None:
     steps = [Step("unlock", lambda ctx: StepResult(False, "unknown", fatal=True), required=False)]
     report = run_steps(Context(hwnd=1), steps, log_steps=False)
-    assert report.summary().startswith("1/1 steps failed (unlock)")
+    assert report.summary().startswith("failed")
+    assert "1 failed at unlock" in report.summary()
+
+
+def test_colour_comes_from_the_settings(caplog) -> None:
+    from tg_launcher.config import configure
+
+    configure(color=True)
+    with caplog.at_level(logging.INFO, logger="tg_launcher.runner"):
+        run_steps(Context(hwnd=1), [ok_step("menu", "clicked")])
+    # Records keep the raw message; ``caplog.text`` strips the escapes.
+    assert any("\033[32m" in record.getMessage() for record in caplog.records)
+
+    configure(color=False)
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="tg_launcher.runner"):
+        run_steps(Context(hwnd=1), [ok_step("menu", "clicked")])
+    assert not any("\033[" in record.getMessage() for record in caplog.records)
+
+
+def test_failed_footer_goes_to_the_error_level_without_the_label(caplog) -> None:
+    with caplog.at_level(logging.INFO, logger="tg_launcher.runner"):
+        report = run_steps(Context(hwnd=1), [failing_step("menu")])
+
+    footer = [record for record in caplog.records if record.levelno >= logging.ERROR]
+    assert footer, "the failure footer must be visible with --quiet"
+    assert footer[-1].getMessage().startswith("0/1 ok")
+    assert "menu" in footer[-1].getMessage()
+    assert report.tally().startswith("0/1 ok")
