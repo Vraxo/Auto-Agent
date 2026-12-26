@@ -108,7 +108,7 @@ def test_report_summary_and_truthiness() -> None:
     assert bool(bad) is False
     assert "1/1 ok" in good.summary()
     assert "bad" in bad.summary()
-    assert bad.summary().startswith("-- failed ")
+    assert bad.summary().startswith("Failed: ")
 
     # Nothing ran: that is not a success (e.g. the app never became ready).
     empty = RunReport()
@@ -172,14 +172,13 @@ def test_fatal_failure_stops_the_run_even_when_optional(caplog) -> None:
     assert report.ok is False
     assert ran == []
     # A "stopped" note, not a bracket-prefixed message: one shape for every line.
-    assert "-- stopped" in caplog.text
-    assert "unlock: screen not recognized" in caplog.text
+    assert "Stopped: unlock - screen not recognized" in caplog.text
 
 
 def test_fatal_failure_reports_the_step_name_in_the_summary() -> None:
     steps = [Step("unlock", lambda ctx: StepResult(False, "unknown", fatal=True), required=False)]
     report = run_steps(Context(hwnd=1), steps, log_steps=False)
-    assert report.summary().startswith("-- failed ")
+    assert report.summary().startswith("Failed: ")
     assert "1 failed at unlock" in report.summary()
 
 
@@ -205,7 +204,7 @@ def test_failed_footer_goes_to_the_error_level(caplog) -> None:
 
     footer = [record for record in caplog.records if record.levelno >= logging.ERROR]
     assert footer, "the failure footer must be visible with --quiet"
-    assert footer[-1].getMessage().startswith("-- failed ")
+    assert footer[-1].getMessage().startswith("Failed: ")
     assert "0/1 ok" in footer[-1].getMessage()
     assert "menu" in footer[-1].getMessage()
     assert report.tally().startswith("0/1 ok")

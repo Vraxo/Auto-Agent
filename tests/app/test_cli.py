@@ -100,17 +100,17 @@ def _formatted(level: int, message: str) -> str:
 
 
 def test_every_line_is_time_level_and_message() -> None:
-    line = _formatted(logging.INFO, "3/5 chevron ok 0.48 s — switcher open")
+    line = _formatted(logging.INFO, "Step 3/5 chevron: ok in 0.48s - switcher open")
 
-    assert line == "14:52:31.118  INFO    3/5 chevron ok 0.48 s — switcher open"
+    assert line == "1970-01-01 14:52:31.118 INFO Step 3/5 chevron: ok in 0.48s - switcher open"
 
 
 def test_failures_keep_the_same_shape_as_everything_else() -> None:
     """Moving to stderr must not change the line, only the stream."""
-    line = _formatted(logging.ERROR, "-- failed 4/5 ok")
+    line = _formatted(logging.ERROR, "Failed: 4/5 ok in 7.90s")
 
-    assert line.startswith("14:52:31.118  ERROR")
-    assert line.endswith("-- failed 4/5 ok")
+    assert line.startswith("1970-01-01 14:52:31.118 ERROR ")
+    assert line.endswith("Failed: 4/5 ok in 7.90s")
 
 
 def test_run_refuses_non_windows(caplog) -> None:
