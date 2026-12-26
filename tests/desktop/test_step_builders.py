@@ -102,6 +102,50 @@ def test_skip_state_does_not_click(clicked, detected) -> None:
     assert ctx.last_click == (7, 8)
 
 
+def test_a_click_step_reports_the_targets_sentence(clicked, detected) -> None:
+    """The sentence is prose; ``detail`` keeps the numbers."""
+    target = custom_target(lambda roi: Detection(134, 133, 0.56), sentence="Opened the main menu")
+    result = build_click_step(target)(Context(hwnd=1))
+    assert result.sentence == "Opened the main menu"
+    assert "clicked (134,133), score=0.56" in result.detail
+
+
+def test_a_sentence_can_be_computed_from_the_detection(clicked, detected) -> None:
+    target = custom_target(
+        lambda roi: Detection(3, 4, 1.0), sentence=lambda found: f"Clicked at {found.cx}"
+    )
+    assert build_click_step(target)(Context(hwnd=1)).sentence == "Clicked at 3"
+
+
+def test_an_already_open_target_gets_its_own_sentence(clicked, detected) -> None:
+    target = custom_target(
+        lambda roi: Detection(7, 8, 0.95, "open"),
+        skip_states=frozenset({"open"}),
+        sentence="Opened the account switcher",
+        skip_sentence="The account switcher was already open",
+    )
+    sentence = build_click_step(target)(Context(hwnd=1)).sentence
+    assert sentence == "The account switcher was already open"
+
+
+def test_a_target_without_a_sentence_says_nothing(clicked, detected) -> None:
+    """Silence is allowed: the step still shows up at ``-v``."""
+    result = build_click_step(custom_target(lambda roi: Detection(1, 2, 1.0)))(Context(hwnd=1))
+    assert result.sentence == ""
+    assert result.detail
+
+
+def test_actions_can_carry_a_sentence(clicked, detected) -> None:
+    target = custom_target(
+        lambda roi: Detection(3, 4, 1.0),
+        action=click_action(duration=0.0, settle=0.0, sentence="Opened it"),
+    )
+    assert build_click_step(target)(Context(hwnd=1)).sentence == "Opened it"
+
+    seen = detect_action("seen", sentence="Saw it")(Context(hwnd=1), Detection(1, 1, 1.0))
+    assert seen.sentence == "Saw it"
+
+
 def test_missing_anchor_fails_fast(clicked, detected) -> None:
     target = custom_target(lambda roi: Detection(1, 1), needs_anchor=True, anchor_error="no anchor")
     result = build_click_step(target)(Context(hwnd=1))

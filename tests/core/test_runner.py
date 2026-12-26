@@ -6,8 +6,8 @@ from typing import Any, cast
 from tg_launcher.core.runner import Context, RunReport, Step, StepResult, run_steps
 
 
-def ok_step(name: str = "ok", detail: str = "") -> Step:
-    return Step(name, lambda ctx: StepResult(True, detail))
+def ok_step(name: str = "ok", detail: str = "", sentence: str = "") -> Step:
+    return Step(name, lambda ctx: StepResult(True, detail, sentence=sentence))
 
 
 def failing_step(name: str = "bad", required: bool = True, retries: int = 0) -> Step:
@@ -106,9 +106,8 @@ def test_report_summary_and_truthiness() -> None:
     bad = run_steps(Context(hwnd=1), [failing_step()], log_steps=False)
     assert bool(good) is True
     assert bool(bad) is False
-    assert "1/1 ok" in good.summary()
-    assert "bad" in bad.summary()
-    assert bad.summary().startswith("Failed: ")
+    assert good.summary() == "Done: 1 step in 0.00s"
+    assert bad.summary().startswith("Failed: stopped at bad (step 1 of 1) in ")
 
     # Nothing ran: that is not a success (e.g. the app never became ready).
     empty = RunReport()
@@ -117,12 +116,46 @@ def test_report_summary_and_truthiness() -> None:
     assert "no steps ran" in empty.summary().lower()
 
 
-def _step_records(caplog, status: str) -> list[logging.LogRecord]:
-    return [
-        record
-        for record in caplog.records
-        if record.getMessage().startswith("Step ") and f": {status}" in record.getMessage()
-    ]
+def _messages(caplog, level: int) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.levelno == level]
+
+
+def test_a_good_step_logs_its_sentence(caplog) -> None:
+    """The happy path is prose: what the step did, not how it did it."""
+    with caplog.at_level(logging.DEBUG, logger="tg_launcher.core.runner"):
+        run_steps(
+            Context(hwnd=1),
+            [ok_step("menu", "clicked (134,133), score=0.56", sentence="Opened the main menu")],
+        )
+
+    infos = _messages(caplog, logging.INFO)
+    assert "Opened the main menu" in infos
+    assert not any("clicked" in message for message in infos)
+    assert not any(message.startswith("Step ") for message in infos)
+
+
+def test_verbose_shows_the_evidence_behind_a_sentence(caplog) -> None:
+    """With ``-v`` the numbers are still there, on their own line."""
+    with caplog.at_level(logging.DEBUG, logger="tg_launcher.core.runner"):
+        run_steps(
+            Context(hwnd=1),
+            [ok_step("menu", "clicked (134,133), score=0.56", sentence="Opened the main menu")],
+        )
+
+    (evidence,) = [message for message in _messages(caplog, logging.DEBUG) if "Step " in message]
+    assert evidence.startswith("Step 1/1 menu: ok in ")
+    assert "clicked (134,133), score=0.56" in evidence
+
+
+def test_a_step_with_nothing_to_say_stays_quiet(caplog) -> None:
+    """No sentence, no line: a silent step must not invent one."""
+    with caplog.at_level(logging.DEBUG, logger="tg_launcher.core.runner"):
+        run_steps(Context(hwnd=1), [ok_step("menu")])
+
+    assert not any(
+        message.startswith("Step 1/1 menu: ok") for message in _messages(caplog, logging.INFO)
+    )
+    assert any("Step 1/1 menu: ok" in message for message in _messages(caplog, logging.DEBUG))
 
 
 def test_a_failed_step_is_an_error(caplog) -> None:
@@ -130,9 +163,9 @@ def test_a_failed_step_is_an_error(caplog) -> None:
     with caplog.at_level(logging.DEBUG, logger="tg_launcher.core.runner"):
         run_steps(Context(hwnd=1), [failing_step("chevron")])
 
-    (failed,) = _step_records(caplog, "failed")
-    assert failed.levelno == logging.ERROR
-    assert failed.getMessage().startswith("Step 1/1 chevron: failed in ")
+    (failed,) = [message for message in _messages(caplog, logging.ERROR) if "Step " in message]
+    assert failed.startswith("Step 1/1 chevron: failed in ")
+    assert "nope" in failed
 
 
 def test_a_skipped_step_is_a_warning(caplog) -> None:
@@ -141,36 +174,9 @@ def test_a_skipped_step_is_a_warning(caplog) -> None:
     with caplog.at_level(logging.DEBUG, logger="tg_launcher.core.runner"):
         report = run_steps(Context(hwnd=1), steps)
 
-    (skipped,) = _step_records(caplog, "skipped")
-    assert skipped.levelno == logging.WARNING
+    (skipped,) = [message for message in _messages(caplog, logging.WARNING) if "Step " in message]
+    assert skipped.startswith("Step 1/1 unlock: skipped in ")
     assert report.ok is True
-
-
-def test_a_good_step_stays_informational(caplog) -> None:
-    with caplog.at_level(logging.DEBUG, logger="tg_launcher.core.runner"):
-        run_steps(Context(hwnd=1), [ok_step("menu", "clicked")])
-
-    (ok,) = _step_records(caplog, "ok")
-    assert ok.levelno == logging.INFO
-
-
-def test_step_logging(caplog) -> None:
-    with caplog.at_level(logging.INFO, logger="tg_launcher.core.runner"):
-        run_steps(
-            Context(hwnd=1),
-            [ok_step("menu", "clicked (1,2)"), failing_step("chevron")],
-        )
-    messages = [record.getMessage() for record in caplog.records]
-    # Numbered and named: "Step 1/2 menu: ok in 0.00s - clicked (1,2)".
-    assert any(
-        "1/2" in message and "menu" in message and "clicked (1,2)" in message
-        for message in messages
-    )
-    assert any(
-        "2/2" in message and "chevron" in message and "failed" in message for message in messages
-    )
-    # The footer tallies the run and names the step that broke.
-    assert any("1/2 ok" in message and "chevron" in message for message in messages)
 
 
 def test_optional_step_failure_is_skipped_and_the_run_continues() -> None:
@@ -215,8 +221,7 @@ def test_fatal_failure_stops_the_run_even_when_optional(caplog) -> None:
 def test_fatal_failure_reports_the_step_name_in_the_summary() -> None:
     steps = [Step("unlock", lambda ctx: StepResult(False, "unknown", fatal=True), required=False)]
     report = run_steps(Context(hwnd=1), steps, log_steps=False)
-    assert report.summary().startswith("Failed: ")
-    assert "1 failed at unlock" in report.summary()
+    assert report.summary().startswith("Failed: stopped at unlock")
 
 
 def test_colour_comes_from_the_settings(caplog) -> None:
@@ -224,14 +229,14 @@ def test_colour_comes_from_the_settings(caplog) -> None:
 
     configure(color=True)
     with caplog.at_level(logging.INFO, logger="tg_launcher.core.runner"):
-        run_steps(Context(hwnd=1), [ok_step("menu", "clicked")])
+        run_steps(Context(hwnd=1), [failing_step("menu")])
     # Records keep the raw message; ``caplog.text`` strips the escapes.
-    assert any("\033[32m" in record.getMessage() for record in caplog.records)
+    assert any("\033[1;31m" in record.getMessage() for record in caplog.records)
 
     configure(color=False)
     caplog.clear()
     with caplog.at_level(logging.INFO, logger="tg_launcher.core.runner"):
-        run_steps(Context(hwnd=1), [ok_step("menu", "clicked")])
+        run_steps(Context(hwnd=1), [failing_step("menu")])
     assert not any("\033[" in record.getMessage() for record in caplog.records)
 
 
@@ -241,7 +246,5 @@ def test_failed_footer_goes_to_the_error_level(caplog) -> None:
 
     footer = [record for record in caplog.records if record.levelno >= logging.ERROR]
     assert footer, "the failure footer must be visible with --quiet"
-    assert footer[-1].getMessage().startswith("Failed: ")
-    assert "0/1 ok" in footer[-1].getMessage()
-    assert "menu" in footer[-1].getMessage()
-    assert report.tally().startswith("0/1 ok")
+    assert footer[-1].getMessage().startswith("Failed: stopped at menu (step 1 of 1) in ")
+    assert report.tally().startswith("stopped at menu (step 1 of 1) in ")

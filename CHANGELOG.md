@@ -21,6 +21,16 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
   banner, window line and footer are gone (`Starting …`, `Found window …`,
   `Done: 4/5 ok in 1.33s` / `Failed: …`), names are no longer truncated at 22
   characters, and failures no longer switch format when they move to stderr.
+* **A step logs what it did, not what the code did.** The happy path is one
+  sentence per working step — `Opened the main menu`, `Opened the account switcher`,
+  `Selected account 1 of 3`, `Opened the chat "…"`, `Already unlocked` — with no step
+  counter, no duration, no pixel coordinates and no match score in them. Those are
+  evidence, so `StepResult` now carries both: the sentence (`INFO`) and the numbers
+  (`DEBUG`, printed by `-v` as `Step 2/5 menu: ok in 0.16s - clicked (134,133),
+  score=0.56`). A step that fails keeps the machine form — position, duration and
+  reason — and the footer became prose too (`Done: 5 steps in 2.0s`,
+  `Failed: stopped at chevron (step 3 of 5) in 3.0s`). The window line, the launched
+  path, the chat row that matched and the "no chat requested" note moved to `-v`.
 * **A step's log level now matches its outcome.** `ok` stays `INFO`, a step that
   was skipped because an optional step did not do its job is `WARNING`, and a step
   that failed is `ERROR` — so `--quiet`, or any level filter, keeps the line that

@@ -42,11 +42,17 @@ class StepResult:
     """Outcome of a single step attempt."""
 
     ok: bool
+    #: The machine-readable account of what happened: the evidence on success
+    #: (``clicked (134,133), score=0.56``), the reason on failure.
     detail: str = ""
     #: Abort the workflow even when the step is optional. Use it for outcomes
     #: that make the rest of the recipe meaningless — an unrecognized screen,
     #: a wrong passcode — because the following steps would click blind.
     fatal: bool = False
+    #: What the step *did*, in words, for the log's happy path:
+    #: ``Opened the account switcher``. Empty means "nothing worth saying" — the
+    #: step then reports itself only at ``-v``, where ``detail`` is printed.
+    sentence: str = ""
 
     def __bool__(self) -> bool:
         return self.ok
@@ -186,20 +192,23 @@ def run_steps(
         outcomes.append(outcome)
 
         if log_steps:
-            log.log(
-                _LEVEL_FOR_STATUS[status],
-                "%s",
-                logfmt.step_line(
-                    len(outcomes),
-                    len(steps),
-                    step.name,
-                    status,
-                    elapsed_ms / 1000,
-                    result.detail,
-                    attempts=attempts,
-                    color=color,
-                ),
+            evidence = logfmt.step_line(
+                len(outcomes),
+                len(steps),
+                step.name,
+                status,
+                elapsed_ms / 1000,
+                result.detail,
+                attempts=attempts,
+                color=color,
             )
+            if status == "ok":
+                # The happy path reads as prose; the evidence waits for `-v`.
+                if result.sentence:
+                    log.info("%s", result.sentence)
+                log.debug("%s", evidence)
+            else:
+                log.log(_LEVEL_FOR_STATUS[status], "%s", evidence)
 
         if status == "failed":
             if result.fatal and not step.required:

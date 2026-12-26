@@ -117,39 +117,43 @@ def test_window_line_without_a_client_leaves_the_size_out() -> None:
     assert logfmt.window_line("Telegram", None) == "Found window Telegram"
 
 
-def test_summary_is_a_tally() -> None:
+def test_the_footer_counts_what_ran() -> None:
     line = logfmt.summary_line(["ok", "ok", "ok"], 1.472)
 
-    assert line == "Done: 3/3 ok in 1.47s"
+    assert line == "Done: 3 steps in 1.47s"
 
 
-def test_summary_counts_from_the_recipe_not_from_what_ran() -> None:
+def test_the_footer_says_where_a_run_stopped() -> None:
     """A run that stopped early must not look like the whole recipe."""
     line = logfmt.summary_line(["ok", "failed"], 6.4, failed=["first_account"], total=5)
 
-    assert "1/5 ok" in line
-    assert "1 failed at first_account" in line
+    assert line == "Failed: stopped at first_account (step 2 of 5) in 6.40s"
 
 
-def test_summary_mentions_skipped_steps() -> None:
+def test_the_footer_mentions_skipped_steps() -> None:
     line = logfmt.summary_line(["ok", "skipped"], 2.0, skipped=["unlock"])
 
-    assert line == "Done: 1/2 ok, 1 skipped in 2.00s"
+    assert line == "Done: 2 steps (1 skipped) in 2.00s"
 
 
-def test_failed_summary_is_labelled_and_coloured() -> None:
+def test_one_step_is_not_pluralised() -> None:
+    assert logfmt.summary_line(["ok"], 0.5) == "Done: 1 step in 0.50s"
+
+
+def test_a_failure_footer_is_labelled_and_coloured() -> None:
     plain = logfmt.summary_line(["failed"], 1.0, failed=["menu"])
     colored = logfmt.summary_line(["failed"], 1.0, failed=["menu"], color=True)
 
-    assert plain == "Failed: 0/1 ok, 1 failed at menu in 1.00s"
+    assert plain == "Failed: stopped at menu (step 1 of 1) in 1.00s"
     assert "\033[1;31m" in colored
+    assert logfmt.summary_line(["ok"], 0.5, color=True) == "\033[32mDone\033[0m: 1 step in 0.50s"
 
 
 def test_the_footer_can_drop_its_label() -> None:
     """``RunReport.tally()`` is the tally without the ``Done``/``Failed`` word."""
     line = logfmt.summary_line(["ok", "failed"], 6.4, failed=["menu"], include_label=False)
 
-    assert line == "1/2 ok, 1 failed at menu in 6.40s"
+    assert line == "stopped at menu (step 2 of 2) in 6.40s"
 
 
 def test_free_text_is_cut_with_an_ellipsis() -> None:

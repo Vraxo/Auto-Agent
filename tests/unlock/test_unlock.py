@@ -223,3 +223,14 @@ def test_unrecognized_screen_is_fatal(monkeypatch) -> None:
     assert "neither the passcode screen nor the main UI" in result.detail
     assert "stopping" in result.detail
     assert calls == [7]  # the debug hook still saw the window
+
+
+def test_successful_outcomes_come_with_a_sentence() -> None:
+    """The unlock step logs prose on success, evidence at ``-v``."""
+    from tg_launcher.unlock import unlock as unlock_module
+
+    spoken = {
+        code: outcome.sentence for code, outcome in unlock_module.OUTCOMES.items() if outcome.ok
+    }
+    assert spoken[unlock_module.UNLOCKED] == "Entered the passcode"
+    assert spoken[unlock_module.ALREADY_UNLOCKED] == "Already unlocked"

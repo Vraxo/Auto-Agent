@@ -102,7 +102,7 @@ def _start_launcher(spec: AppSpec) -> bool:
     except OSError as exc:
         log.error("could not start %s via %s: %s", spec.launcher_name, launcher, exc)
         return False
-    log.info("launched %s via: %s", spec.launcher_name, launcher)
+    log.debug("launched %s via: %s", spec.launcher_name, launcher)
     return True
 
 
@@ -140,7 +140,7 @@ def ensure_app_ready(
                 return None
         elif was_hidden:
             if reveal_window(hwnd):
-                log.info("revealed %s window from hidden/minimized state", spec.launcher_name)
+                log.debug("revealed %s window from hidden/minimized state", spec.launcher_name)
             else:
                 log.error(
                     "could not reveal %s window (%s); try restoring it manually",
@@ -174,7 +174,8 @@ def ensure_app_ready(
 
     width, height = get_client_size(hwnd)
     note = "launched" if launched else "focused"
-    log.info("%s", logfmt.window_line(spec.launcher_name, (width, height), note))
+    log.info("%s", f"{spec.launcher_name} is open")
+    log.debug("%s", logfmt.window_line(spec.launcher_name, (width, height), note))
     time.sleep(0.1)
 
     return Context(hwnd=hwnd, launched=launched, dry_run=dry_run)

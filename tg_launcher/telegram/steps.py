@@ -95,7 +95,9 @@ MENU_TARGET = ClickTarget(
     timeout_multiplier=1.25,  # the menu glyph can take a moment after launch
     skip_states=frozenset({"open"}),
     skip_label="menu already open",
-    fail_message="neither menu button nor open drawer detected",
+    sentence="Opened the main menu",
+    skip_sentence="The main menu was already open",
+    fail_message="could not find the menu button",
 )
 
 CHEVRON_TARGET = ClickTarget(
@@ -106,7 +108,9 @@ CHEVRON_TARGET = ClickTarget(
     anchor_error="no anchor from previous click",
     skip_states=frozenset({"open"}),
     skip_label="account switcher already open",
-    fail_message="chevron_button.png not found",
+    sentence="Opened the account switcher",
+    skip_sentence="The account switcher was already open",
+    fail_message="could not find the account switcher chevron",
 )
 
 
@@ -169,6 +173,11 @@ def account_target(index: int = 1) -> ClickTarget:
             return f"clicked account {index} of {picker.rows} at ({detection.cx},{detection.cy})"
         return f"clicked ({detection.cx},{detection.cy})"
 
+    def sentence(detection) -> str:
+        if picker.rows:
+            return f"Selected account {index} of {picker.rows}"
+        return f"Selected account {index}"
+
     return ClickTarget(
         name="first_account" if index == 1 else f"account_{index}",
         probes=(detect(ACCOUNT_ANCHOR_REGION, picker, min_w=120, min_h=60),),
@@ -176,11 +185,12 @@ def account_target(index: int = 1) -> ClickTarget:
         needs_anchor=True,
         anchor_error="no anchor from chevron click",
         fail_message=(
-            "first account row not detected"
+            "could not see any account in the switcher"
             if index == 1
-            else f"account row {index} not detected (not that many accounts in the switcher)"
+            else f"could not find account #{index} in the switcher (fewer accounts than that)"
         ),
         success_message=success,
+        sentence=sentence,
         on_fail=_save_account_roi,
     )
 
