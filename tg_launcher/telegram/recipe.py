@@ -56,7 +56,7 @@ def build_workflow() -> Workflow:
             )
         )
     else:
-        log.info(
+        log.debug(
             "no chat requested: stopping after the account picker "
             "(drop --no-chat / set TG_CHAT to open one)"
         )

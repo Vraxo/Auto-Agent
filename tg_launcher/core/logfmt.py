@@ -1,32 +1,35 @@
 """How a run prints itself: one plain sentence per event.
 
 Every line is ``<time> <LEVEL> <message>`` — the timestamp and the level come
-from the logging formatter (:mod:`tg_launcher.app.cli`), and the message is a
-sentence, the way any other application logs its work::
+from the logging formatter (:mod:`tg_launcher.app.cli`), and the message says
+what happened, the way any other application logs its work::
 
-    15:16:24.115 INFO Starting tg-launcher 1.6.0 (telegram, 4 steps)
-    15:16:24.266 INFO Found window Telegram (900x700, focused)
-    15:16:24.367 INFO Step 1/4 unlock: ok in 0.73s - already unlocked
-    15:16:25.120 INFO Step 2/4 menu: ok in 0.13s - clicked (45,60)
-    15:16:25.500 INFO Done: 4/4 ok in 1.33s
+    19:23:06.079 INFO Starting tg-launcher 1.6.0 (telegram, 5 steps)
+    19:23:06.079 INFO Telegram is open
+    19:23:07.334 INFO Already unlocked
+    19:23:07.489 INFO Opened the main menu
+    19:23:07.793 INFO Opened the account switcher
+    19:23:07.922 INFO Selected account 1 of 3
+    19:23:08.110 INFO Opened the chat "Baraye Azadi App"
+    19:23:08.121 INFO Done: 5 steps in 2.0s
 
-Watching a run you know what day it is, so the console gets the time alone; when
-the output is redirected the formatter adds the date (``2026-12-26 15:16:24.115``)
-because a file read tomorrow cannot rely on "today".
+A sentence is what a step *did*, not what the code did: no step counter, no
+duration, no pixel coordinates on the happy path. Those are evidence, and they
+arrive when they are worth reading — with ``-v`` (:func:`step_line`), or in the
+line of a step that failed, which keeps its position and its numbers::
 
-A step says three things because a run has to be diagnosable from its log alone:
-**where it is** (``Step 3/4``, so a run that stopped early cannot look finished),
-what happened (``ok``/``failed``/``skipped``) and how long it took. Names are
-never truncated — a failing line has to name the step that failed — and the
-output is plain ASCII with single spaces, so it greps, pastes and pipes cleanly.
+    19:23:09.000 ERROR Step 3/5 chevron: failed in 0.30s - chevron_button.png not found
+    19:23:09.001 ERROR Failed: stopped at chevron (step 3 of 5) in 3.0s
 
-Free-form events (a matched chat, a stopped run) are ordinary
-``log.info("Chat %r matched row %r", ...)`` calls; only the lines that need
-computed structure live here.
+Names are never truncated — a failing line has to name the step that failed —
+and the output is plain ASCII with single spaces, so it greps, pastes and pipes
+cleanly. Free-form events are ordinary ``log.info(...)`` calls; only the lines
+that need computed structure live here.
 
-Colour is decoration, never information: the status word is coloured only when
-someone is watching a terminal, and ``--no-color`` / ``NO_COLOR`` / ``TG_COLOR``
-decide that; the words are always there.
+Colour is decoration, never information: the status word and the ``Done`` /
+``Failed`` label are coloured only when someone is watching a terminal, and
+``--no-color`` / ``NO_COLOR`` / ``TG_COLOR`` decide that; the words are always
+there.
 
 Everything here is a pure string function over primitives, so the shapes are
 tested without a run, a clock or a terminal.
@@ -83,10 +86,12 @@ def step_line(
     attempts: int = 1,
     color: bool = False,
 ) -> str:
-    """One step, e.g. ``Step 3/4 chevron: ok in 0.48s - switcher already open``.
+    """The machine form of a step: ``Step 3/4 chevron: ok in 0.48s - clicked (1,2)``.
 
-    Single spaces throughout: the line is a sentence, not a row in a table, so it
-    survives a narrow terminal, a paste and ``awk`` in equal measure.
+    This is the evidence line — printed for a step that failed, and at ``-v`` for
+    every step — while the happy path prints the step's sentence instead. Single
+    spaces throughout: the line is a sentence, not a row in a table, so it survives
+    a narrow terminal, a paste and ``awk`` in equal measure.
     """
     line = f"Step {index}/{total} {name}: {paint(status, status, color=color)}"
     line += f" in {format_duration(seconds)}"
@@ -131,19 +136,25 @@ def summary_line(
     color: bool = False,
     include_label: bool = True,
 ) -> str:
-    """The footer: ``Done: 4/5 ok in 1.33s`` / ``Failed: 3/5 ok, 1 failed at …``.
+    """The footer: ``Done: 5 steps in 2.0s`` / ``Failed: stopped at chevron (step 3 of 5)``.
 
     ``outcomes`` is the status of every step that *ran* (or was skipped), so a run
-    that stopped early cannot accidentally report as the whole recipe.
+    that stopped early cannot accidentally report as the whole recipe: the failure
+    footer names the step it stopped at and how far it got.
     """
     count = len(outcomes) if total is None else total
-    ok = sum(1 for status in outcomes if status == "ok")
-    parts = [f"{ok}/{count} ok"]
+    spend = format_duration(seconds)
     if failed:
-        parts.append(f"{len(failed)} failed at {', '.join(failed)}")
-    elif skipped:
-        parts.append(f"{len(skipped)} skipped")
-    tally = f"{', '.join(parts)} in {format_duration(seconds)}"
+        where = f"stopped at {', '.join(failed)} (step {len(outcomes)} of {count}"
+        if skipped:
+            where += f", {len(skipped)} skipped"
+        tally = f"{where}) in {spend}"
+    else:
+        ran = len(outcomes)
+        tally = f"{ran} step{'' if ran == 1 else 's'}"
+        if skipped:
+            tally += f" ({len(skipped)} skipped)"
+        tally += f" in {spend}"
     if not include_label:
         return tally
 

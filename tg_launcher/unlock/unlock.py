@@ -159,18 +159,24 @@ class UnlockOutcome:
     message: str = ""
     #: Whether the rest of the recipe is pointless after this result.
     fatal: bool = False
+    #: The log sentence for a success, e.g. ``Entered the passcode``.
+    sentence: str = ""
 
 
 #: Outcome code -> report. ``UNKNOWN`` is reported by the step itself.
 OUTCOMES: dict[str, UnlockOutcome] = {
-    UNLOCKED: UnlockOutcome(True, "entered passcode, lock screen cleared"),
-    ALREADY_UNLOCKED: UnlockOutcome(True, "already unlocked (main UI visible)"),
+    UNLOCKED: UnlockOutcome(
+        True, "entered passcode, lock screen cleared", sentence="Entered the passcode"
+    ),
+    ALREADY_UNLOCKED: UnlockOutcome(
+        True, "already unlocked (main UI visible)", sentence="Already unlocked"
+    ),
     # The app is visibly locked: clicking the menu next could only go wrong.
     PIN_FAILED: UnlockOutcome(
         False, "passcode typed but the lock screen is still visible — check TG_PASSCODE", True
     ),
     # Clicking can still bring the window forward, so let the recipe continue.
-    FOREGROUND_FAILED: UnlockOutcome(False, "could not focus the window to type the passcode"),
+    FOREGROUND_FAILED: UnlockOutcome(False, "could not bring the window forward to unlock it"),
 }
 
 #: Reported when the window matched neither screen: never a success.
@@ -205,6 +211,11 @@ def unlock_step(
             return StepResult(
                 True,
                 f"dry-run: passcode screen {'detected' if locked else 'not detected'}",
+                sentence=(
+                    "Dry run: the passcode screen is up"
+                    if locked
+                    else "Dry run: no passcode screen"
+                ),
             )
 
         if timeout is not None:
@@ -221,7 +232,7 @@ def unlock_step(
         outcome = wait_and_unlock(ctx.hwnd, effective, screen=screen, io=io, passcode=passcode)
         known = OUTCOMES.get(outcome)
         if known is not None:
-            return StepResult(known.ok, known.message, fatal=known.fatal)
+            return StepResult(known.ok, known.message, fatal=known.fatal, sentence=known.sentence)
 
         # Nothing matched: we do not know what is on screen, so do not guess.
         if screen.on_unknown is not None:

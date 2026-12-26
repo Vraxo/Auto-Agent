@@ -180,7 +180,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="never colour the run log (NO_COLOR and TG_COLOR also work)",
     )
-    parser.add_argument("-v", "--verbose", action="store_true", help="debug-level logging")
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="also log the evidence behind each step (coordinates, scores, timings)",
+    )
     parser.add_argument("-q", "--quiet", action="store_true", help="only warnings and errors")
     parser.add_argument(
         "--passcode",

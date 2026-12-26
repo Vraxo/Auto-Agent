@@ -260,14 +260,18 @@ def test_another_chat_can_be_named(desktop) -> None:
     assert names[-1] == 'open_chat "PishikVPN Bot"'
 
 
-def test_recipe_says_when_the_chat_step_is_off(desktop, caplog) -> None:
-    """A four-step run must explain itself: nothing is wrong, the chat was turned off."""
+def test_recipe_explains_a_missing_chat_step_only_when_verbose(desktop, caplog) -> None:
+    """Nothing is wrong when the chat was turned off, so the note waits for ``-v``."""
     from tg_launcher.telegram.recipe import build_workflow
 
     configure_chat(None)
+    caplog.clear()
     with caplog.at_level("INFO", logger="tg_launcher.telegram.recipe"):
         build_workflow()
+    assert "no chat requested" not in caplog.text
 
+    with caplog.at_level("DEBUG", logger="tg_launcher.telegram.recipe"):
+        build_workflow()
     assert "no chat requested" in caplog.text
     assert "--no-chat" in caplog.text
 

@@ -107,7 +107,7 @@ def open_chat_step(
                 )
             time.sleep(interval)
 
-        log.info('Chat "%s" matched row "%s"', title, logfmt.shorten(row.title))
+        log.debug('chat "%s" matched row "%s"', title, logfmt.shorten(row.title))
         if click == "open" and row.action is None:
             return StepResult(
                 False,
@@ -132,12 +132,20 @@ def open_chat_step(
             else f'chat row "{row.title}"'
         )
         if ctx.dry_run:
-            return StepResult(True, f"dry-run: would click the {what} at screen {centre}")
+            return StepResult(
+                True,
+                f"dry-run: would click the {what} at screen {centre}",
+                sentence=f'Dry run: would open the chat "{row.title}"',
+            )
 
         cx, cy = click_at_screen(ctx, centre[0], centre[1])
         ctx.record("chat", row.title)
         ctx.record("chat_clicked", what)
-        return StepResult(True, f"clicked the {what} at client ({cx}, {cy})")
+        return StepResult(
+            True,
+            f"clicked the {what} at client ({cx}, {cy})",
+            sentence=f'Opened the chat "{row.title}"',
+        )
 
     return Step(_step_name(title), run, required=required)
 

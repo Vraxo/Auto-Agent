@@ -94,7 +94,8 @@ def sequence(
 
     def fn(ctx: Context) -> StepResult:
         report = run_steps(ctx, inner, log_steps=False)
-        return StepResult(report.ok, report.summary())
+        sentence = f"Completed {name}" if report.ok else ""
+        return StepResult(report.ok, report.summary(), sentence=sentence)
 
     return Step(name, fn, required=required, retries=retries)
 
@@ -122,13 +123,13 @@ def when(
     step: Step,
     predicate: Predicate,
     *,
-    skip_detail: str = "condition not met — skipped",
+    skip_detail: str = "condition not met",
 ) -> Step:
     """Run the step only when ``predicate(ctx)`` is true."""
 
     def fn(ctx: Context) -> StepResult:
         if not predicate(ctx):
-            return StepResult(True, skip_detail)
+            return StepResult(True, skip_detail, sentence=f"Skipped {step.name} ({skip_detail})")
         return step.fn(ctx)
 
     return replace(step, fn=fn)
@@ -162,9 +163,11 @@ def press_keys(
 
     def fn(ctx: Context) -> StepResult:
         if ctx.dry_run:
-            return StepResult(True, f"dry-run: would type {keys!r}")
+            return StepResult(
+                True, f"dry-run: would type {keys!r}", sentence=f"Dry run: would type {keys!r}"
+            )
         type_text(ctx, keys, interval=interval)
-        return StepResult(True, f"typed {keys!r}")
+        return StepResult(True, f"typed {keys!r}", sentence=f"Typed {keys!r}")
 
     return Step(name or f"type {keys!r}", fn, required=required, retries=retries)
 
@@ -174,8 +177,12 @@ def wait_seconds(seconds: float, name: str | None = None, *, required: bool = Tr
 
     def fn(ctx: Context) -> StepResult:
         if ctx.dry_run:
-            return StepResult(True, f"dry-run: would wait {seconds:g}s")
+            return StepResult(
+                True,
+                f"dry-run: would wait {seconds:g}s",
+                sentence=f"Dry run: would wait {seconds:g}s",
+            )
         time.sleep(max(0.0, seconds))
-        return StepResult(True, f"waited {seconds:g}s")
+        return StepResult(True, f"waited {seconds:g}s", sentence=f"Waited {seconds:g}s")
 
     return Step(name or f"wait {seconds:g}s", fn, required=required)

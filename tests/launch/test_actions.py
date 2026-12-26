@@ -40,7 +40,8 @@ def test_sequence_runs_inner_steps_in_order() -> None:
     result = step_.fn(Context(hwnd=1))
     assert result.ok is True
     assert log == ["a", "b"]
-    assert "2/2 ok" in result.detail
+    assert result.detail.startswith("Done: 2 steps")
+    assert result.sentence == "Completed group"
 
 
 def test_sequence_stops_at_the_first_failure() -> None:
@@ -75,7 +76,8 @@ def test_when_skips_and_runs() -> None:
     context = Context(hwnd=1, launched=False)
     result = guarded.fn(context)
     assert result.ok is True
-    assert "skipped" in result.detail
+    assert result.detail == "condition not met"
+    assert result.sentence == "Skipped x (condition not met)"
     assert log == []
 
     assert guarded.fn(Context(hwnd=1, launched=True)).ok is True

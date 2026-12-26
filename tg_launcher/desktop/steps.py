@@ -36,6 +36,8 @@ DetectorFn = Callable[[np.ndarray], "Detection | tuple[int, int] | None"]
 HookFn = Callable[[Context, "Rect | None"], None]
 #: What to do once an element is found: click it, just report it, type into it...
 ActionFn = Callable[[Context, Detection], StepResult]
+#: The sentence a successful step logs: fixed, or built from what was detected.
+Sentence = str | Callable[[Detection], str]
 
 
 @dataclass(frozen=True)
@@ -232,6 +234,11 @@ class ClickTarget:
     anchor_error: str = "no anchor from previous click"
     skip_states: frozenset[str] = frozenset()
     skip_label: str = ""
+    #: The log sentence for a successful step, e.g. ``Opened the account switcher``.
+    #: A callable sees the detection, so it can count rows or name the element.
+    sentence: Sentence = ""
+    #: The sentence when the target turned out to be open already.
+    skip_sentence: str = ""
     fail_message: str = "target not detected"
     #: What to do when the target is found. ``None`` means "click it" using
     #: ``click_duration``/``settle``; see :func:`click_action`,
@@ -243,31 +250,48 @@ class ClickTarget:
     on_fail: HookFn | None = None
 
 
-def click_action(duration: float | None = None, settle: float | None = None) -> ActionFn:
+def click_action(
+    duration: float | None = None,
+    settle: float | None = None,
+    *,
+    sentence: str = "",
+) -> ActionFn:
     """Action that moves to the element and clicks it (instant unless told to glide)."""
 
     def act(ctx: Context, found: Detection) -> StepResult:
         click_at_client(ctx, found.cx, found.cy, duration=duration, settle=settle)
-        return StepResult(True, f"clicked ({found.cx},{found.cy}), score={found.score:.2f}")
+        return StepResult(
+            True,
+            f"clicked ({found.cx},{found.cy}), score={found.score:.2f}",
+            sentence=sentence,
+        )
 
     return act
 
 
-def detect_action(label: str = "detected") -> ActionFn:
+def detect_action(label: str = "detected", *, sentence: str = "") -> ActionFn:
     """Action that only reports the element (no click, no keyboard)."""
 
     def act(ctx: Context, found: Detection) -> StepResult:
-        return StepResult(True, f"{label} at ({found.cx},{found.cy}), score={found.score:.2f}")
+        return StepResult(
+            True,
+            f"{label} at ({found.cx},{found.cy}), score={found.score:.2f}",
+            sentence=sentence,
+        )
 
     return act
 
 
-def press_action(keys: str, label: str | None = None) -> ActionFn:
+def press_action(keys: str, label: str | None = None, *, sentence: str = "") -> ActionFn:
     """Action that types ``keys`` once the element is found."""
 
     def act(ctx: Context, found: Detection) -> StepResult:
         type_text(ctx, keys)
-        return StepResult(True, label or f"typed {keys!r} at ({found.cx},{found.cy})")
+        return StepResult(
+            True,
+            label or f"typed {keys!r} at ({found.cx},{found.cy})",
+            sentence=sentence,
+        )
 
     return act
 
@@ -281,6 +305,7 @@ def wait_target(
     anchor_error: str = "no anchor from previous click",
     fail_message: str = "target not detected",
     success_label: str = "detected",
+    sentence: str = "",
     on_fail: HookFn | None = None,
 ) -> ClickTarget:
     """A target that waits for an element and reports it without clicking."""
@@ -292,9 +317,14 @@ def wait_target(
         needs_anchor=needs_anchor,
         anchor_error=anchor_error,
         fail_message=fail_message,
-        action=detect_action(success_label),
+        action=detect_action(success_label, sentence=sentence),
         on_fail=on_fail,
     )
+
+
+def _sentence(target: ClickTarget, found: Detection) -> str:
+    """The target's log sentence, computed when it needs the detection."""
+    return target.sentence(found) if callable(target.sentence) else target.sentence
 
 
 def _save_failure_frame(ctx: Context, target_name: str, rect: Rect | None) -> None:
@@ -345,7 +375,8 @@ def build_click_step(target: ClickTarget) -> Callable[..., StepResult]:
             label = target.skip_label or "already open"
             return StepResult(
                 True,
-                f"{label} at ({found.cx},{found.cy}), score={found.score:.2f} — skipped click",
+                f"{label} at ({found.cx},{found.cy}), score={found.score:.2f}, skipped click",
+                sentence=target.skip_sentence,
             )
 
         ctx.record(f"detection:{target.name}", found)
@@ -359,7 +390,7 @@ def build_click_step(target: ClickTarget) -> Callable[..., StepResult]:
             duration=target.click_duration,
             settle=target.settle,
         )
-        return StepResult(True, target.success_message(found))
+        return StepResult(True, target.success_message(found), sentence=_sentence(target, found))
 
     step.__name__ = f"step_{target.name}"
     step.__qualname__ = f"step_{target.name}"
@@ -374,6 +405,7 @@ __all__ = [
     "ClickTarget",
     "Probe",
     "Region",
+    "Sentence",
     "anchored_rect",
     "build_click_step",
     "build_step",
