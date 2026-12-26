@@ -1,4 +1,4 @@
-"""Tests for the run-log format: durations, columns, colour, footer."""
+"""Tests for the run log: durations, one plain line per event, colour, footer."""
 
 from __future__ import annotations
 
@@ -29,55 +29,46 @@ def test_negative_durations_are_clamped() -> None:
     assert logfmt.format_duration(-3) == "0.00 s"
 
 
-def test_a_step_line_says_where_it_is() -> None:
-    line = logfmt.step_line(3, 5, "chevron", "ok", 0.483, "switcher already open", width=12)
+def test_a_step_line_is_one_plain_sentence() -> None:
+    line = logfmt.step_line(3, 5, "chevron", "ok", 0.483, "switcher already open")
 
-    assert line.startswith("  3/5  chevron       ok")
-    assert line.endswith("switcher already open")
-    assert "0.48 s" in line
+    assert line == "3/5 chevron ok 0.48 s — switcher already open"
 
 
-def test_step_lines_share_a_column() -> None:
-    names = ["menu", "first_account"]
-    width = logfmt.name_width(names)
-    lines = [
-        logfmt.step_line(1, 2, "menu", "ok", 0.1, width=width),
-        logfmt.step_line(2, 2, "first_account", "ok", 0.2, width=width),
-    ]
-    # The duration column starts at the same offset on both lines.
-    assert lines[0].index("0.10 s") == lines[1].index("0.20 s")
+def test_step_lines_are_not_padded_into_a_table() -> None:
+    line = logfmt.step_line(1, 2, "menu", "ok", 0.1)
+
+    # Single spaces only: fields stay fields for awk/cut, and no trailing space.
+    assert line == "1/2 menu ok 0.10 s"
+    assert "  " not in line
+    assert line == line.rstrip()
+
+
+def test_a_long_name_does_not_drag_the_line_out_of_shape() -> None:
+    line = logfmt.step_line(1, 1, "x" * 40, "ok", 0.1, "done")
+
+    assert line == f"1/1 {'x' * 40} ok 0.10 s — done"
 
 
 def test_a_failing_step_is_never_reduced_to_an_ellipsis() -> None:
     """The one line that matters has to name the step that failed."""
     name = 'open_chat "Baraye Azadi App"'
-    line = logfmt.step_line(
-        5, 5, name, "failed", 6.02, "not found", width=logfmt.name_width([name])
-    )
+    line = logfmt.step_line(5, 5, name, "failed", 6.02, "not found")
 
     assert name in line
     assert "…" not in line
 
 
-def test_the_name_column_stops_growing_but_still_never_cuts() -> None:
-    assert logfmt.name_width(["a", "b"]) == logfmt.NOTE_WIDTH  # minimum column
-    assert logfmt.name_width(["x" * 40]) == logfmt.MAX_NAME  # capped column
-
-    overlong = "x" * 40
-    line = logfmt.step_line(1, 1, overlong, "ok", 0.1, width=logfmt.name_width([overlong]))
-    assert overlong in line
-
-
 def test_step_line_says_when_a_step_was_retried() -> None:
     line = logfmt.step_line(2, 3, "menu", "ok", 0.2, "clicked", attempts=3)
 
-    assert "3 attempts" in line
+    assert line == "2/3 menu ok 0.20 s (3 attempts) — clicked"
 
 
 def test_retries_are_reported_even_without_a_detail() -> None:
     line = logfmt.step_line(2, 3, "menu", "ok", 0.2, attempts=2)
 
-    assert line.endswith("2 attempts")
+    assert line == "2/3 menu ok 0.20 s (2 attempts)"
 
 
 def test_failed_and_skipped_keep_their_words_without_colour() -> None:
@@ -91,7 +82,8 @@ def test_colour_only_wraps_the_status_word() -> None:
     line = logfmt.step_line(1, 1, "menu", "ok", 0.1, "clicked (1,2)", color=True)
 
     assert "\033[32m" in line and logfmt.RESET in line
-    # Only the status word is styled; the detail stays plain text.
+    # Only the status word is styled; the name and the detail stay plain text.
+    assert line.startswith("1/1 menu \033[32mok\033[0m 0.10 s")
     assert line.endswith("clicked (1,2)")
 
 
@@ -102,18 +94,17 @@ def test_unknown_status_is_never_coloured() -> None:
 def test_notes_say_they_are_not_steps() -> None:
     line = logfmt.note_line("chat", '"Baraye Azadi App" matched row "Bot, …"')
 
-    assert line.startswith("   --  chat      ")
-    assert line.endswith('"Bot, …"')
+    assert line == '-- chat "Baraye Azadi App" matched row "Bot, …"'
 
 
 def test_a_note_without_text_keeps_no_trailing_space() -> None:
-    assert logfmt.note_line("run") == "   --  run"
+    assert logfmt.note_line("run") == "-- run"
 
 
 def test_header_names_the_run() -> None:
     assert (
         logfmt.header_line("1.6.0", "telegram", 5)
-        == "   --  run       tg-launcher 1.6.0 · telegram · 5 steps"
+        == "-- run tg-launcher 1.6.0 · telegram · 5 steps"
     )
     assert logfmt.header_line("1.6.0", "telegram", 1).endswith("· 1 step")
     assert "dry run" in logfmt.header_line("1.6.0", "telegram", 2, dry_run=True)
@@ -122,9 +113,7 @@ def test_header_names_the_run() -> None:
 def test_window_line_shows_the_client_size_and_state() -> None:
     line = logfmt.window_line("Telegram", (1254, 1347), "launched")
 
-    assert line.startswith("   --  window  ")
-    assert f"client 1254{logfmt.TIMES}1347" in line
-    assert line.endswith("launched")
+    assert line == f"-- window Telegram · client 1254{logfmt.TIMES}1347 · launched"
 
 
 def test_window_line_without_a_client_leaves_the_size_out() -> None:
@@ -134,9 +123,7 @@ def test_window_line_without_a_client_leaves_the_size_out() -> None:
 def test_summary_is_a_tally() -> None:
     line = logfmt.summary_line(["ok", "ok", "ok"], 1.472)
 
-    assert line.startswith("   --  done")
-    assert "3/3 ok" in line
-    assert line.endswith("1.47 s")
+    assert line == "-- done 3/3 ok · 1.47 s"
 
 
 def test_summary_counts_from_the_recipe_not_from_what_ran() -> None:
@@ -150,16 +137,14 @@ def test_summary_counts_from_the_recipe_not_from_what_ran() -> None:
 def test_summary_mentions_skipped_steps() -> None:
     line = logfmt.summary_line(["ok", "skipped"], 2.0, skipped=["unlock"])
 
-    assert line.startswith("   --  done")
-    assert "1/2 ok" in line
-    assert "1 skipped" in line
+    assert line == "-- done 1/2 ok · 1 skipped · 2.00 s"
 
 
 def test_failed_summary_is_labelled_and_coloured() -> None:
     plain = logfmt.summary_line(["failed"], 1.0, failed=["menu"])
     colored = logfmt.summary_line(["failed"], 1.0, failed=["menu"], color=True)
 
-    assert plain.startswith("   --  failed")
+    assert plain.startswith("-- failed ")
     assert "\033[1;31m" in colored
 
 
