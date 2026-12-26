@@ -130,6 +130,29 @@ def click_at_screen(
     return int(cx), int(cy)
 
 
+def move_to_screen(ctx: Any, sx: int, sy: int) -> bool:
+    """Put the cursor on a screen point without clicking it.
+
+    Some controls only exist while the pointer is over them (a chat row's action
+    pill), so the way to see one is to hover the row and look again. Returns
+    False in dry-run mode, where the pointer is left alone.
+    """
+    if getattr(ctx, "dry_run", False):
+        log.info("dry-run: would move the pointer to screen (%d,%d)", sx, sy)
+        return False
+
+    import win32gui
+
+    from tg_launcher.desktop.mouse import smooth_move
+    from tg_launcher.desktop.windows import focus_window
+
+    if win32gui.GetForegroundWindow() != ctx.hwnd:
+        focus_window(ctx.hwnd)
+        time.sleep(0.05)
+    smooth_move(int(sx), int(sy))
+    return True
+
+
 def click_at_client(
     ctx: Any,
     cx: int,

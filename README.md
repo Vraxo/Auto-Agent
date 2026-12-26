@@ -230,15 +230,25 @@ The lookup reads Telegram's **UI Automation tree**, not pixels: the app publishe
 the exact title it drew, so themes, fonts and DPI do not matter, and the button
 comes with its own rectangle — no template assets to recapture. The step polls
 until the chat appears (`--chat-timeout`), and the click jumps instantly like every
-other click in this workflow. If a row genuinely has no accessible button, the step
-fails and says so instead of clicking the row for you; `--chat-click row` is the
-explicit opt-in for that. `--list-chats` prints what the locator sees, which is the
-first thing to run if a name does not match.
+other click in this workflow.
 
-With `--no-chat` the run stops after `first_account` and says so up front — `no
-chat requested: stopping after the account picker (drop --no-chat / set TG_CHAT
-to open one)` — so a shortened run is never mistaken for a chat that failed to
-open.
+A row's action pill is drawn for the row **under the pointer**, so a row that looks
+button-less is often just an unhovered row: the step puts the cursor on the row and
+looks again before it gives up. When the button really is not there, it says what
+the row *does* publish, which is the difference between a dead end and a next step:
+
+```
+ERROR Step 5/5 open_chat "Baraye Azadi App": failed in 0.66s - chat "Baraye Azadi App" is there,
+but its row has no "open" button - the row offers "Mute", "Pin" (pass the label you want with
+--chat-button, or click the row itself with --chat-click row)
+```
+
+`--list-chats` prints what the locator sees, which is the first thing to run if a
+name does not match.
+
+With `--no-chat` the run stops after `first_account`; `-v` adds the note `no chat
+requested: stopping after the account picker`, so a shortened run is never mistaken
+for a chat that failed to open.
 
 ### What a run looks like
 
@@ -335,10 +345,12 @@ Frequent causes and fixes:
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| "neither menu button nor open drawer detected" | templates predate a Telegram redesign, or the window is too small | recapture `tg_launcher/telegram/assets/menu_button.png`, keep the window ≥ 900×700 |
+| "could not find the menu button" | templates predate a Telegram redesign, or the window is too small | recapture `tg_launcher/telegram/assets/menu_button.png`, keep the window ≥ 900×700 |
+| "could not find the account switcher chevron" | the drawer did not open, or the chevron glyph changed | open the drawer by hand and rerun, or recapture `chevron_button.png` |
 | "passcode typed but the lock screen is still visible" | wrong passcode | set `TG_PASSCODE` |
 | a chat is not found | run `--list-chats` (or `--list-steps`) to see the titles the accessibility tree exposes; `--debug` dumps the tree when the step fails | widen the match with a distinctive fragment of the title, or pass `--chat-button` if the button is not labelled `Open` |
-| the wrong account opens | the account list is read top to bottom; the click lands on the row, not on a stored "account 1" | pick the row explicitly with `--account N` (the step log says `clicked account 1 of 3 at (x,y)`). With `--debug` you also get `debug/*_account_rows.png` — the region with every detected row numbered — and `*account_roi*.png` when the step fails |
+| the chat row "has no \"open\" button" | the message names the buttons the row does have, so read it: labels like `"Mute", "Pin"` mean the pill is hover-only and the step already tried hovering, "publishes no buttons at all" means the app exposes none | pass the real label with `--chat-button`, click the row with `--chat-click row`, or run with `--debug` to dump the tree |
+| the wrong account opens | the account list is read top to bottom; the click lands on the row, not on a stored "account 1" | pick the row explicitly with `--account N` (the step log says `Selected account 1 of 3`, with the coordinates under `-v`). With `--debug` you also get `debug/*_account_rows.png` — the region with every detected row numbered — and `*account_roi*.png` when the step fails |
 | "neither the passcode screen nor the main UI was recognized" | the window shows something the detectors do not know: an update dialog, a light theme, a redesigned layout, or a stale template | leave Telegram open and run `tg-launcher --doctor`: the *window state* line says whether the window looks like the passcode screen, the main UI, or neither; rerun with `--debug` to save the frame (`debug/*unlock-unknown.png`) and log its UIA tree, then recapture the templates or adjust `LockScreenStyle` |
 | "could not bring it to the foreground" | window is hung or on another virtual desktop | move it to the current desktop / restart Telegram |
 | clicks land a few pixels off | process not DPI aware | run `tg-launcher --doctor` and report the DPI line |

@@ -20,7 +20,7 @@ from tg_launcher.core import logfmt
 from tg_launcher.core.config import get_settings
 from tg_launcher.core.runner import Context, Step, StepResult
 from tg_launcher.desktop import uia
-from tg_launcher.desktop.interaction import click_at_screen
+from tg_launcher.desktop.interaction import click_at_screen, move_to_screen
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +34,11 @@ TREE_LIMITS = {"max_depth": 14, "max_nodes": 3000, "budget": 2.0}
 
 #: Seconds between tree reads. Polling COM faster only burns CPU.
 MIN_POLL = 0.1
+
+#: A chat row's action button often appears only while the pointer is over the
+#: row, so when it is missing: hover the row, give the app a moment, look again.
+HOVER_SETTLE = 0.15
+HOVER_ATTEMPTS = 3
 
 __all__ = ["ChatClick", "find_chat", "list_chats", "open_chat_step"]
 
@@ -54,6 +59,62 @@ def list_chats(hwnd: int) -> list[str]:
     if tree is None:
         return []
     return chats.list_chat_titles(tree)
+
+
+def _hover_for_button(
+    ctx: Context, title: str, label: str, row: chats.ChatRow
+) -> tuple[chats.ChatRow, bool]:
+    """Hover the row and look again for its ``label`` button.
+
+    Returns the (possibly improved) row and whether the pointer was moved at all.
+    Telegram Desktop publishes a row's ``Open`` pill as a button only while the
+    pointer is over that row: without the hover the row looks button-less and the
+    step would report a missing button that is right there.
+    """
+    if row.rect is None:
+        return row, False
+    centre = ((row.rect[0] + row.rect[2]) // 2, (row.rect[1] + row.rect[3]) // 2)
+    if not move_to_screen(ctx, centre[0], centre[1]):
+        return row, False
+
+    for _ in range(HOVER_ATTEMPTS):
+        time.sleep(HOVER_SETTLE)
+        tree = uia.window_tree(ctx.hwnd, **TREE_LIMITS)
+        if tree is None:
+            break
+        again = chats.find_chat_row(tree, title, action=label)
+        if again is not None and again.action is not None:
+            log.debug("the %r button appeared once the row was hovered", label)
+            return again, True
+    return row, True
+
+
+def _no_button_detail(title: str, label: str, row: chats.ChatRow, *, hovered: bool = True) -> str:
+    """Why the row has no ``label`` button — and what to do about it.
+
+    The row being there but its button missing is the confusing case, so say what
+    the row *does* publish: either the labels to pass via ``--chat-button`` or the
+    fact that it publishes nothing, which rules out a wrong label and points at
+    the row click or at ``--debug``.
+    """
+    if row.buttons:
+        offers = ", ".join(f'"{name}"' for name in row.buttons)
+        return (
+            f'chat "{title}" is there, but its row has no "{label}" button - '
+            f"the row offers {offers} (pass the label you want with --chat-button, "
+            f"or click the row itself with --chat-click row)"
+        )
+    if hovered:
+        return (
+            f'chat "{title}" is there, but its row has no "{label}" button and publishes no '
+            f"buttons at all, even with the pointer on it - this app does not offer one "
+            f"(click the row with --chat-click row, or run with --debug to dump the tree)"
+        )
+    return (
+        f'chat "{title}" is there, but its row has no "{label}" button and publishes no '
+        f"buttons at all - Telegram may only expose one while the row is hovered, and a "
+        f"dry run does not move the pointer (click the row with --chat-click row)"
+    )
 
 
 def _seen(seen: list[str]) -> str:
@@ -99,7 +160,7 @@ def open_chat_step(
                     return StepResult(
                         False,
                         f"could not read the accessibility tree of the Telegram window "
-                        f'while looking for "{title}"',
+                        f'while looking for "{title}" (run with --debug to see what it says)',
                     )
                 return StepResult(
                     False,
@@ -109,11 +170,9 @@ def open_chat_step(
 
         log.debug('chat "%s" matched row "%s"', title, logfmt.shorten(row.title))
         if click == "open" and row.action is None:
-            return StepResult(
-                False,
-                f'chat "{title}" is there, but its row has no "{label}" button '
-                f"(use --chat-click row to click the row instead)",
-            )
+            row, hovered = _hover_for_button(ctx, title, label, row)
+            if row.action is None:
+                return StepResult(False, _no_button_detail(title, label, row, hovered=hovered))
         target = row.action.rect if click == "open" and row.action is not None else row.rect
         centre = (
             None
