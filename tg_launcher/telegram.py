@@ -1,7 +1,12 @@
-"""The Telegram recipe: launch/focus, then unlock → menu → chevron → account."""
+"""The Telegram recipe: launch/focus, then unlock → menu → chevron → account.
+
+With ``--chat``/``TG_CHAT`` one more step follows: find that chat by name and press
+its ``Open`` button.
+"""
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import TYPE_CHECKING, cast
 
@@ -14,6 +19,8 @@ from .workflow import AppSpec, Workflow, click
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .telegram_chats import ChatClick
+
+log = logging.getLogger(__name__)
 
 TELEGRAM = AppSpec(
     executable="Telegram.exe",
@@ -47,6 +54,11 @@ def build_workflow() -> Workflow:
                 click=cast("ChatClick", settings.chat_click),
                 button=settings.chat_button,
             )
+        )
+    else:
+        log.info(
+            "no chat requested: stopping after the account picker "
+            "(add --chat NAME or TG_CHAT to open one)"
         )
     return Workflow(app=TELEGRAM, steps=steps)
 

@@ -246,6 +246,27 @@ def test_recipe_appends_the_chat_step_when_asked(desktop) -> None:
     assert names[-1] == 'open_chat "Baraye Azadi App"'
 
 
+def test_recipe_says_when_no_chat_was_requested(desktop, caplog) -> None:
+    """A four-step run must explain itself: nothing is wrong, no chat was asked for."""
+    from tg_launcher.telegram import build_workflow
+
+    with caplog.at_level("INFO", logger="tg_launcher.telegram"):
+        build_workflow()
+
+    assert "no chat requested" in caplog.text
+    assert "--chat" in caplog.text
+
+
+def test_recipe_is_quiet_when_a_chat_is_configured(desktop, caplog) -> None:
+    from tg_launcher.telegram import build_workflow
+
+    configure(chat="Baraye Azadi App")
+    with caplog.at_level("INFO", logger="tg_launcher.telegram"):
+        build_workflow()
+
+    assert "no chat requested" not in caplog.text
+
+
 def test_step_is_required_by_default() -> None:
     assert telegram_chats.open_chat_step("Baraye Azadi App").required is True
     assert telegram_chats.open_chat_step("x", required=False).required is False
