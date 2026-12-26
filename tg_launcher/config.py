@@ -14,7 +14,8 @@ Environment variable         Meaning
 ``TG_ACCOUNT``               Which account row to open (1 = first, default)
 ``TG_CLICK_DURATION``        Glide time per click in seconds (default 0 = jump)
 ``TG_CLICK_SETTLE``          Pause after a click in seconds (default 0)
-``TG_CHAT``                   Chat to open by name (default: none, stop at accounts)
+``TG_CHAT``                  Chat to open by name (default: the workflow's chat)
+``TG_CHAT`` (empty)          Skip the chat step, stop after the accounts
 ``TG_CHAT_CLICK``            ``open`` (the row's button) or ``row`` (default ``open``)
 ``TG_CHAT_BUTTON``           Label of the button inside the row (default ``open``)
 ``TG_CHAT_TIMEOUT``          Seconds to wait for the chat to appear
@@ -36,6 +37,10 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_PASSCODE = "1212"
+
+#: The chat this workflow exists to open. Override with ``--chat``/``TG_CHAT``,
+#: or turn the step off with ``--no-chat`` (``TG_CHAT=`` with an empty value).
+DEFAULT_CHAT = "Baraye Azadi App"
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -89,6 +94,15 @@ def _env_int(
     if maximum is not None and value > maximum:
         return default
     return value
+
+
+def _env_chat(env: Mapping[str, str]) -> str | None:
+    """``TG_CHAT`` unset → the workflow's chat; set but empty → no chat at all."""
+    raw = env.get("TG_CHAT")
+    if raw is None:
+        return DEFAULT_CHAT
+    name = raw.strip()
+    return name or None
 
 
 def _env_text(env: Mapping[str, str], key: str, default: str | None) -> str | None:
@@ -145,7 +159,7 @@ class Settings:
     account_index: int = 1
 
     #: Chat to open by name after the account picker; ``None`` stops there.
-    chat: str | None = None
+    chat: str | None = DEFAULT_CHAT
     #: Label of the button inside the chat row ("Open" in Telegram's list).
     chat_button: str = "open"
     #: What to click once the row is found: that button, or the row itself.
@@ -181,7 +195,7 @@ class Settings:
             step_timeout=_env_float(env, "TG_STEP_TIMEOUT", 4.0, minimum=0.1),
             unlock_timeout=_env_float(env, "TG_UNLOCK_TIMEOUT", 6.0, minimum=0.1),
             account_index=_env_int(env, "TG_ACCOUNT", 1, minimum=1, maximum=99),
-            chat=_env_text(env, "TG_CHAT", None),
+            chat=_env_chat(env),
             chat_button=_env_text(env, "TG_CHAT_BUTTON", "open") or "open",
             chat_click=_env_choice(env, "TG_CHAT_CLICK", "open", ("open", "row")),
             chat_timeout=_env_float(env, "TG_CHAT_TIMEOUT", 6.0, minimum=0.1, maximum=120.0),
@@ -197,6 +211,14 @@ class Settings:
         """Return a copy with the given fields replaced (``None`` ignored)."""
         clean = {k: v for k, v in overrides.items() if v is not None}
         return replace(self, **clean)
+
+    def with_chat(self, name: str | None) -> Settings:
+        """Open ``name`` after the accounts, or nothing at all for ``None``.
+
+        Settings ignore ``None`` overrides, so turning the chat step *off* needs
+        its own method rather than ``with_overrides(chat=None)``.
+        """
+        return replace(self, chat=name)
 
 
 _settings: Settings = Settings.from_env()
@@ -217,6 +239,11 @@ def set_settings(settings: Settings) -> Settings:
 def configure(**overrides: Any) -> Settings:
     """Apply overrides on top of the environment-derived settings."""
     return set_settings(get_settings().with_overrides(**overrides))
+
+
+def configure_chat(name: str | None) -> Settings:
+    """Choose the chat to open after the accounts (``None`` = stop there)."""
+    return set_settings(get_settings().with_chat(name))
 
 
 def reset_settings() -> Settings:

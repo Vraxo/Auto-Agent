@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format loosely
 follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 [Semantic Versioning](https://semver.org/).
 
+## [1.6.0]
+
+### Changed
+
+* **Opening `Baraye Azadi App` is now the last step of the default recipe.** The
+  chat step used to require `--chat NAME`; a plain `python -m tg_launcher` now
+  ends by finding that row and pressing its `Open` button. It is the same step as
+  before — title matching over the accessibility tree, the button inside the row,
+  never the row — only its default changed.
+
+### Added
+
+* `--no-chat` stops after the account picker (and says so), for a run that only
+  needs the account switch. `TG_CHAT=` with an empty value does the same.
+* `Settings.with_chat()` / `configure_chat()`: turning the step off needs an
+  explicit method, because settings have always ignored `None` overrides.
+
 ## [1.5.1]
 
 ### Added

@@ -36,6 +36,7 @@ def test_build_produces_the_telegram_workflow() -> None:
         "menu",
         "chevron",
         "first_account",
+        'open_chat "Baraye Azadi App"',
     ]
 
 

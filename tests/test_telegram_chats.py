@@ -14,7 +14,7 @@ import fake_win32
 import pytest
 
 from tg_launcher import chats, telegram_chats, uia
-from tg_launcher.config import configure
+from tg_launcher.config import configure, configure_chat
 from tg_launcher.runner import Context
 
 WINDOW = fake_uia.window(
@@ -226,41 +226,53 @@ def test_helpers_do_not_crash_without_a_tree(desktop) -> None:
 # --- recipe wiring --------------------------------------------------------
 
 
-def test_recipe_stops_at_the_accounts_by_default(desktop) -> None:
+def test_recipe_ends_with_the_chat_step_by_default(desktop) -> None:
+    """Opening this chat *is* the workflow, so it needs no flag."""
     from tg_launcher.telegram import build_workflow
-
-    names = [step.name for step in build_workflow().steps]
-
-    assert names[-1].startswith("account") or "account" in names[-1]
-    assert not any(name.startswith("open_chat") for name in names)
-
-
-def test_recipe_appends_the_chat_step_when_asked(desktop) -> None:
-    from tg_launcher.telegram import build_workflow
-
-    configure(chat="Baraye Azadi App")
 
     names = [step.name for step in build_workflow().steps]
 
     assert len(names) == 5
+    assert names[:4] == ["unlock", "menu", "chevron", "first_account"]
     assert names[-1] == 'open_chat "Baraye Azadi App"'
 
 
-def test_recipe_says_when_no_chat_was_requested(desktop, caplog) -> None:
-    """A four-step run must explain itself: nothing is wrong, no chat was asked for."""
+def test_no_chat_stops_at_the_accounts(desktop) -> None:
     from tg_launcher.telegram import build_workflow
 
+    configure_chat(None)
+
+    names = [step.name for step in build_workflow().steps]
+
+    assert len(names) == 4
+    assert not any(name.startswith("open_chat") for name in names)
+
+
+def test_another_chat_can_be_named(desktop) -> None:
+    from tg_launcher.telegram import build_workflow
+
+    configure(chat="PishikVPN Bot")
+
+    names = [step.name for step in build_workflow().steps]
+
+    assert names[-1] == 'open_chat "PishikVPN Bot"'
+
+
+def test_recipe_says_when_the_chat_step_is_off(desktop, caplog) -> None:
+    """A four-step run must explain itself: nothing is wrong, the chat was turned off."""
+    from tg_launcher.telegram import build_workflow
+
+    configure_chat(None)
     with caplog.at_level("INFO", logger="tg_launcher.telegram"):
         build_workflow()
 
     assert "no chat requested" in caplog.text
-    assert "--chat" in caplog.text
+    assert "--no-chat" in caplog.text
 
 
 def test_recipe_is_quiet_when_a_chat_is_configured(desktop, caplog) -> None:
     from tg_launcher.telegram import build_workflow
 
-    configure(chat="Baraye Azadi App")
     with caplog.at_level("INFO", logger="tg_launcher.telegram"):
         build_workflow()
 

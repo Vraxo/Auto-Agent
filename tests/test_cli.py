@@ -171,6 +171,39 @@ def test_chat_options_override_the_setting() -> None:
         reset_settings()
 
 
+def test_the_default_run_opens_the_workflow_chat() -> None:
+    from tg_launcher.cli import _apply_overrides
+    from tg_launcher.config import DEFAULT_CHAT, get_settings, reset_settings
+
+    reset_settings()
+    try:
+        args = build_parser().parse_args([])
+        assert args.chat is None
+        assert args.no_chat is False
+
+        _apply_overrides(args)
+        assert get_settings().chat == DEFAULT_CHAT
+        assert get_settings().chat == "Baraye Azadi App"
+    finally:
+        reset_settings()
+
+
+def test_no_chat_flag_turns_the_chat_step_off() -> None:
+    from tg_launcher.cli import _apply_overrides
+    from tg_launcher.config import get_settings, reset_settings
+
+    reset_settings()
+    try:
+        _apply_overrides(build_parser().parse_args(["--no-chat"]))
+        assert get_settings().chat is None
+
+        # Naming a chat wins over the opt-out, so the flags can be layered.
+        _apply_overrides(build_parser().parse_args(["--no-chat", "--chat", "PishikVPN Bot"]))
+        assert get_settings().chat is None  # --no-chat is applied last on purpose
+    finally:
+        reset_settings()
+
+
 def test_unknown_chat_click_mode_is_rejected() -> None:
     with pytest.raises(SystemExit) as excinfo:
         build_parser().parse_args(["--chat-click", "double"])

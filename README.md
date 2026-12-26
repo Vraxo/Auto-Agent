@@ -42,13 +42,14 @@ setx TG_PASSCODE 1234        # takes effect in new shells
 ## Usage
 
 ```powershell
-python -m tg_launcher                 # do the thing
+python -m tg_launcher                 # unlock, pick the account, open the chat
 python automate.py                    # identical, for existing shortcuts
 tg-launcher --dry-run                 # report what would be clicked, click nothing
 tg-launcher --doctor                  # environment diagnostics
 tg-launcher --list-apps               # which recipes exist
 tg-launcher --app telegram --list-steps   # show a recipe's steps
-tg-launcher --chat "Baraye Azadi App"     # ...and press that chat's "Open" button
+tg-launcher --chat "Another Chat"      # open a different chat instead
+tg-launcher --no-chat                  # stop after the account picker
 tg-launcher --list-chats                  # what the chat locator can see right now
 tg-launcher -v --debug                # verbose logs + screenshots of failed matches
 ```
@@ -63,7 +64,8 @@ tg-launcher -v --debug                # verbose logs + screenshots of failed mat
 | `--debug` | debug logging **and** PNGs of frames that failed to match |
 | `-v/--verbose`, `-q/--quiet` | log level |
 | `--account N` | which account row to open, counting from the top (default `1`) |
-| `--chat NAME` | after the account picker, open the chat with this title (empty clears it) |
+| `--chat NAME` | after the account picker, open this chat (default `Baraye Azadi App`) |
+| `--no-chat` | stop after the account picker; do not open a chat |
 | `--chat-click open\|row` | click the row's `Open` button (default) or the row itself |
 | `--chat-button LABEL` | label of the button inside the row (default `open`) |
 | `--chat-timeout SECONDS` | how long to wait for the chat to appear (default `6`) |
@@ -89,7 +91,7 @@ Everything is environment-driven, so nothing has to be edited in source:
 | `TG_STEP_TIMEOUT` | `4` | default timeout for a visual click step |
 | `TG_UNLOCK_TIMEOUT` | `6` | seconds to wait for lock screen / main UI |
 | `TG_ACCOUNT` | `1` | which account row to open, counting from the top |
-| `TG_CHAT` | — | chat to open by name after the accounts; unset stops there |
+| `TG_CHAT` | `Baraye Azadi App` | chat to open by name after the accounts; an empty value skips that step |
 | `TG_CHAT_CLICK` | `open` | `open` presses the row's button, `row` clicks the row |
 | `TG_CHAT_BUTTON` | `open` | label of that button |
 | `TG_CHAT_TIMEOUT` | `6` | seconds to wait for the chat to show up |
@@ -204,9 +206,10 @@ against clicking mid-animation either way.
 
 ### Opening a chat by name
 
-`--chat NAME` (or `TG_CHAT`) adds one step after the account picker: find the row
-whose **title** matches `NAME`, then click the **`Open` button inside that row** —
-not the row, which would only select it. Matching ignores case, padding, invisible
+The workflow ends by opening **`Baraye Azadi App`**: one step after the account
+picker that finds the row whose **title** matches, then clicks the **`Open` button
+inside that row** — not the row, which would only select it. `--chat NAME` (or
+`TG_CHAT`) opens a different chat, `--no-chat` stops at the account picker. Matching ignores case, padding, invisible
 joiners and the Arabic/Persian spelling of the same letters, and a row label that
 carries the preview and the date still matches the title alone. Two chats that
 start with the same words are told apart by preferring the exact title, and a row
@@ -221,10 +224,10 @@ fails and says so instead of clicking the row for you; `--chat-click row` is the
 explicit opt-in for that. `--list-chats` prints what the locator sees, which is the
 first thing to run if a name does not match.
 
-Without a chat name the recipe is unchanged and says so up front — `no chat
-requested: stopping after the account picker (add --chat NAME or TG_CHAT to open
-one)` — so a run that ends after `first_account` is never mistaken for a chat
-that failed to open.
+With `--no-chat` the run stops after `first_account` and says so up front — `no
+chat requested: stopping after the account picker (drop --no-chat / set TG_CHAT
+to open one)` — so a shortened run is never mistaken for a chat that failed to
+open.
 
 ### Detection notes
 
@@ -321,7 +324,8 @@ Windows, on Python 3.10 and 3.12.
 * The tool types into the foreground window, so do not use the mouse/keyboard while
   it runs.
 * Chat lookup needs the app's accessibility tree; an app that publishes no control
-  names cannot be searched this way (run `--list-chats` to check).
+  names cannot be searched this way (run `--list-chats` to check). The default
+  chat name is Telegram-specific; use `--chat`/`TG_CHAT` for anything else.
 
 ## Security
 

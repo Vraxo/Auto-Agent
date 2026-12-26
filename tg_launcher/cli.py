@@ -6,12 +6,11 @@ import argparse
 import logging
 import sys
 from collections.abc import Sequence
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from . import __version__, recipes
-from .config import configure, get_settings, set_settings
+from .config import configure, configure_chat, get_settings
 
 log = logging.getLogger("tg_launcher")
 
@@ -121,7 +120,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--chat",
         metavar="NAME",
-        help="after the account picker, open the chat with this title (TG_CHAT)",
+        help="after the account picker, open this chat instead of the default one (TG_CHAT)",
+    )
+    parser.add_argument(
+        "--no-chat",
+        action="store_true",
+        help="stop after the account picker instead of opening the chat",
     )
     parser.add_argument(
         "--chat-click",
@@ -260,6 +264,8 @@ def _apply_overrides(args: argparse.Namespace) -> None:
             overrides["chat"] = name
         else:
             clear_chat = True
+    if args.no_chat:
+        clear_chat = True
     if args.chat_click is not None:
         overrides["chat_click"] = args.chat_click
     if args.chat_button is not None:
@@ -281,9 +287,9 @@ def _apply_overrides(args: argparse.Namespace) -> None:
         overrides["debug_dir"] = Path(args.debug_dir).expanduser()
     if args.debug:
         overrides["debug"] = True
-    settings = configure(**overrides)
+    configure(**overrides)
     if clear_chat:
-        settings = set_settings(replace(settings, chat=None))
+        configure_chat(None)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

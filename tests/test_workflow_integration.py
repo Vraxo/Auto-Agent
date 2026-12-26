@@ -18,7 +18,7 @@ import pytest
 from PIL import Image
 
 from tg_launcher import telegram_steps as tg
-from tg_launcher.config import configure
+from tg_launcher.config import configure, configure_chat
 from tg_launcher.runner import Context, StepResult, run_steps
 
 CLIENT_WIDTH, CLIENT_HEIGHT = 900, 700
@@ -228,10 +228,11 @@ def lock_screen_frame() -> np.ndarray:
 
 
 def test_full_telegram_recipe_includes_unlock(desktop, automation, monkeypatch) -> None:
-    """The shipped recipe: unlock with the PIN, then walk to the account row."""
+    """The shipped recipe: unlock with the PIN, walk to the account, open the chat."""
     from tg_launcher.config import DEFAULT_PASSCODE
 
     configure(step_timeout=2.5, launch_timeout=1.0, poll_interval=0.01)
+    automation.root = chat_tree()
 
     workflow_module = importlib.import_module("tg_launcher.workflow")
     capture = importlib.import_module("tg_launcher.capture")
@@ -253,16 +254,24 @@ def test_full_telegram_recipe_includes_unlock(desktop, automation, monkeypatch) 
 
     assert report.ok, report.summary()
     assert automation.sent_keys == [f"{DEFAULT_PASSCODE}{{Enter}}"]
-    assert len(desktop.clicks) == 3
+    # Three visual clicks plus the chat's Open button.
+    assert len(desktop.clicks) == 4
     assert [outcome.name for outcome in report.outcomes] == [
         "unlock",
         "menu",
         "chevron",
         "first_account",
+        'open_chat "Baraye Azadi App"',
     ]
 
     # Clicks jump instead of gliding: one cursor position per click, no animation.
-    assert len(desktop.moves) == len(desktop.clicks) == 3
+    assert len(desktop.moves) == len(desktop.clicks) == 4
+
+    # The last click is the pill inside the chat row, not the row.
+    origin_x, origin_y = desktop.origin
+    last_x, last_y = desktop.clicks[-1]
+    assert 380 <= last_x - origin_x <= 450
+    assert 944 <= last_y - origin_y <= 966
 
 
 def test_glide_can_be_restored(desktop, automation, monkeypatch) -> None:
@@ -270,7 +279,9 @@ def test_glide_can_be_restored(desktop, automation, monkeypatch) -> None:
     from tg_launcher.config import DEFAULT_PASSCODE
     from tg_launcher.config import configure as set_settings_overrides
 
+    # The chat step has its own coverage; this test is about cursor movement.
     configure(step_timeout=2.5, launch_timeout=1.0, poll_interval=0.01)
+    configure_chat(None)
     set_settings_overrides(click_duration=0.03, click_settle=0.0)
 
     workflow_module = importlib.import_module("tg_launcher.workflow")
