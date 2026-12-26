@@ -58,6 +58,17 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
   differs` no longer appears in the run path; `--doctor` still reports which
   passcode is in use.
 
+### Fixed
+
+* **A chat row's action pill is found even though Telegram only draws it on hover.**
+  When the row is there but its button is not, the step puts the cursor on the row
+  and re-reads the accessibility tree before failing (`move_to_screen`: no click, and
+  a dry run leaves the pointer alone). When it still fails, the message names what
+  the row *does* publish — `the row offers "Mute", "Pin" (pass the label you want
+  with --chat-button, or click the row itself with --chat-click row)` — instead of
+  leaving "no open button" as a dead end. An unreadable tree says so and points at
+  `--debug` too.
+
 ## [1.6.0]
 
 ### Changed

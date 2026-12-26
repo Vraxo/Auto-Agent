@@ -90,6 +90,10 @@ def best_title(candidates: Sequence[str], wanted: str) -> int | None:
     return best_index
 
 
+#: How many of a row's own buttons a failure message names.
+_MAX_NAMED_BUTTONS = 6
+
+
 @dataclass(frozen=True)
 class ChatRow:
     """A chat row that matched, plus the action button inside it (if any)."""
@@ -98,6 +102,9 @@ class ChatRow:
     rect: ScreenRect | None
     action: Control | None = None
     action_name: str = ""
+    #: Buttons the row does publish, for the failure message that says "not that
+    #: one" — usually the labels to pass via ``--chat-button``.
+    buttons: tuple[str, ...] = ()
 
     @property
     def click_target(self) -> ScreenRect | None:
@@ -162,6 +169,23 @@ def _row_action(node: Control, ancestors: tuple[Control, ...], action: str) -> C
     return None
 
 
+def row_buttons(control: Control, *, limit: int = _MAX_NAMED_BUTTONS) -> tuple[str, ...]:
+    """Names of the buttons published inside ``control``, in tree order.
+
+    Answers "what *is* in that row?" when the wanted label is missing, which is
+    the difference between a dead end and "pass ``--chat-button "Mute"``".
+    """
+    names: list[str] = []
+    for node, _ancestors in control.walk():
+        if node is control or node.entry != "button" or not node.name:
+            continue
+        if node.name not in names:
+            names.append(node.name)
+        if len(names) >= limit:
+            break
+    return tuple(names)
+
+
 def find_chat_row(tree: Control, wanted: str, *, action: str = "open") -> ChatRow | None:
     """Locate the row for ``wanted`` and the ``action`` button inside it.
 
@@ -198,7 +222,7 @@ def find_chat_row(tree: Control, wanted: str, *, action: str = "open") -> ChatRo
             return ChatRow(node.name, node.rect, button, action)
 
     _score, node, _ancestors = scored[0]
-    return ChatRow(node.name, node.rect)
+    return ChatRow(node.name, node.rect, buttons=row_buttons(node))
 
 
 def list_chat_titles(tree: Control, *, limit: int = 200) -> list[str]:
@@ -237,5 +261,6 @@ __all__ = [
     "find_chat_row",
     "list_chat_titles",
     "normalize_title",
+    "row_buttons",
     "titles_match",
 ]

@@ -107,6 +107,32 @@ def test_best_title_prefers_exact_then_prefix_then_fuzzy() -> None:
 # --- rows -----------------------------------------------------------------
 
 
+def test_a_row_without_the_button_reports_the_buttons_it_has() -> None:
+    """The failure message can only help if it names what the row *does* offer."""
+    tree = chat_list(
+        row("Baraye Azadi App", top=960),
+        row("PishikVPN Bot", top=1024, action="Mute"),
+    )
+    found = chats.find_chat_row(tree, "PishikVPN Bot")
+
+    assert found is not None
+    assert found.action is None
+    assert found.buttons == ("Mute",)
+
+
+def test_row_buttons_are_bounded_and_unique() -> None:
+    inner = tuple(
+        Control(f"B{index}", "ButtonControl", (0, index, 10, index + 1)) for index in range(10)
+    )
+    node = Control("row", "ListItemControl", (0, 0, 100, 100), children=(inner[0], *inner))
+
+    buttons = chats.row_buttons(node)
+
+    assert buttons[0] == "B0"
+    assert len(buttons) <= 6
+    assert len(set(buttons)) == len(buttons)
+
+
 def test_finds_the_row_and_its_open_button() -> None:
     found = chats.find_chat_row(three_chats(), "Baraye Azadi App")
 

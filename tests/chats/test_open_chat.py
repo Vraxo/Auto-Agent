@@ -135,8 +135,113 @@ def test_row_without_a_button_fails_with_a_hint(desktop) -> None:
     result = run(chat_steps.open_chat_step("پارسا"))
 
     assert not result.ok
+    assert '"open"' in result.detail
+    assert "publishes no buttons" in result.detail
     assert "--chat-click row" in result.detail
+    assert "--debug" in result.detail
     assert state.clicks == []
+
+
+def test_a_row_with_other_buttons_names_them(desktop) -> None:
+    """ "No Open button" is a dead end; "it offers Mute, Pin" is a next step."""
+    _state, automation = desktop
+    configure(chat_timeout=0.05)
+    automation.root = fake_uia.window(
+        children=[
+            fake_uia.control(
+                "Chats",
+                kind="ListControl",
+                bounds=fake_uia.rect(116, 900, 444, 400),
+                children=[
+                    fake_uia.control(
+                        "Baraye Azadi App",
+                        kind="ListItemControl",
+                        bounds=fake_uia.rect(116, 960, 444, 64),
+                        children=[
+                            fake_uia.control(
+                                "Mute", kind="ButtonControl", bounds=fake_uia.rect(480, 994, 70, 22)
+                            ),
+                            fake_uia.control(
+                                "Pin", kind="ButtonControl", bounds=fake_uia.rect(556, 994, 70, 22)
+                            ),
+                        ],
+                    )
+                ],
+            )
+        ]
+    )
+
+    result = run(chat_steps.open_chat_step("Baraye Azadi App"))
+
+    assert not result.ok
+    assert 'the row offers "Mute", "Pin"' in result.detail
+    assert "--chat-button" in result.detail
+
+
+def _row_tree(buttons: bool):
+    """A one-row chat list, with or without the Open pill inside the row."""
+    children = []
+    if buttons:
+        children.append(
+            fake_uia.control("Open", kind="ButtonControl", bounds=fake_uia.rect(480, 994, 70, 22))
+        )
+    window = fake_uia.window(
+        children=[
+            fake_uia.control(
+                "Chats",
+                kind="ListControl",
+                bounds=fake_uia.rect(116, 900, 444, 400),
+                children=[
+                    fake_uia.control(
+                        "Baraye Azadi App",
+                        kind="ListItemControl",
+                        bounds=fake_uia.rect(116, 960, 444, 64),
+                        children=children,
+                    )
+                ],
+            )
+        ]
+    )
+    return uia.snapshot(window)
+
+
+def test_a_button_that_only_appears_on_hover_is_found(desktop, monkeypatch) -> None:
+    """The pill is drawn for the row under the pointer, so hover before giving up."""
+    state, _automation = desktop
+    configure(chat_timeout=0.05)
+    hidden, shown = _row_tree(buttons=False), _row_tree(buttons=True)
+    trees = [hidden, hidden]
+    monkeypatch.setattr(
+        chat_steps.uia, "window_tree", lambda hwnd, **kwargs: trees.pop(0) if trees else shown
+    )
+
+    result = run(chat_steps.open_chat_step("Baraye Azadi App"))
+
+    assert result.ok, result.detail
+    assert state.clicks == [OPEN_CENTRE]
+
+
+def test_a_dry_run_does_not_hover(desktop) -> None:
+    """Dry run means look, never touch — including the pointer."""
+    state, _automation = desktop
+    configure(chat_timeout=0.05)
+    before = state.cursor
+
+    result = run(chat_steps.open_chat_step("پارسا"), dry_run=True)
+
+    assert not result.ok
+    assert "dry run does not move the pointer" in result.detail
+    assert state.cursor == before
+
+
+def test_the_button_label_is_what_was_looked_for(desktop) -> None:
+    """A localised label is not missing: it is simply not ``open``."""
+    configure(chat_timeout=0.05, chat_button="باز کردن")
+
+    result = run(chat_steps.open_chat_step("پارسا"))
+
+    assert not result.ok
+    assert '"باز کردن"' in result.detail
 
 
 def test_missing_chat_fails_and_lists_what_it_saw(desktop) -> None:
