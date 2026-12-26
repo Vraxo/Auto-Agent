@@ -1,26 +1,27 @@
-"""How a run prints itself: one line per event, in the standard log shape.
+"""How a run prints itself: one plain line per event.
 
 Every line the launcher writes is ``<time>  <LEVEL>  <message>``. The time and
-the level come from the logging formatter (:mod:`tg_launcher.app.cli`), so a
-step, a note, a warning and a failure all read the same way::
+the level come from the logging formatter (:mod:`tg_launcher.app.cli`), the
+message is a sentence — no columns, no padding — so a run greps, pipes and reads
+like any other log::
 
-    14:52:31.118  INFO     2/5  menu       ok        0.13 s  clicked (45,60)
-    14:52:38.420  ERROR    5/5  open_chat  failed    6.02 s  chat "X" not found
+    14:52:31.130  INFO   1/5 unlock ok 0.73 s — already unlocked (main UI visible)
+    14:52:38.420  ERROR  5/5 open_chat "Baraye Azadi App" failed 6.02 s — chat "X" not found
 
-Inside its message a step keeps a small table — position (``3/5``), name, status
-word, right-aligned duration — because that is the part a human scans, and every
-step says where it is so a run that stopped early cannot look finished.
+A step's message is ``<position> <name> <status> <duration> — <detail>``: one
+space between fields, so ``awk``/``cut`` see fields instead of a grid, and a
+narrow window cannot wrap the alignment into nonsense. The position (``3/5``)
+is what tells a run that stopped early from a finished one.
 
-Anything that is not a step says so in the position column (``--``), so a note is
-never mistaken for work that ran::
+Anything that is not a step starts with ``--`` instead of a position, so a note
+is never mistaken for work that ran::
 
-    14:52:30.900  INFO      --  run     tg-launcher 1.6.0 · telegram · 5 steps
-    14:52:30.940  INFO      --  window  Telegram · client 1254x1347 · focused
-    14:52:32.010  INFO      --  chat    "Baraye Azadi App" matched row "Bot, …"
-    14:52:32.230  INFO      --  done    5/5 ok · 1.33 s
+    14:52:30.900  INFO   -- run tg-launcher 1.6.0 · telegram · 5 steps
+    14:52:30.940  INFO   -- window Telegram · client 1254x1347 · focused
+    14:52:32.010  INFO   -- chat "Baraye Azadi App" matched row "Bot, …"
+    14:52:32.230  INFO   -- done 5/5 ok · 1.33 s
 
-Step names are never truncated — a failing line has to name the step that failed
-— so the name column is as wide as the recipe's longest name.
+Step names are never truncated — a failing line has to name the step that failed.
 
 Colour is decoration, never information: the status word is coloured only when
 someone is watching a terminal, and ``--no-color`` / ``NO_COLOR`` / ``TG_COLOR``
@@ -32,7 +33,7 @@ tested without a run, a clock or a terminal.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 
 #: ANSI styles per status; ``ok`` is green, ``failed`` bold red, ``skipped`` dim.
 STATUS_STYLES = {"ok": "\033[32m", "failed": "\033[1;31m", "skipped": "\033[2m"}
@@ -42,20 +43,10 @@ RESET = "\033[0m"
 SEP = "\u00b7"  # middle dot, the field separator
 TIMES = "\u00d7"  # multiplication sign, as in "1254x1347"
 
-#: Width of the position column: ``  3/5`` for a step, ``   --`` for a note.
-POSITION_WIDTH = 5
-#: Width of a note's name column (``run``, ``window``, ``chat``, ``done``).
-NOTE_WIDTH = 8
-#: The name column stops growing here; longer names are left un-padded, never cut.
-MAX_NAME = 28
-#: Width of the status column: the longest word (``skipped``).
-STATUS_WIDTH = 7
-#: Durations are right-aligned in this many characters (``1 m 05 s`` is the widest).
-DURATION_WIDTH = 8
+#: Marker for a line that is not a step, where a step would say ``3/5``.
+NOTE_MARK = "--"
 #: Default cut for long free text, e.g. a chat row title in a note.
 SHORTEN_WIDTH = 60
-
-_NOTE_POSITION = "--".rjust(POSITION_WIDTH)
 
 
 def format_duration(seconds: float) -> str:
@@ -85,21 +76,9 @@ def shorten(text: str, width: int = SHORTEN_WIDTH) -> str:
     return text[: width - 1] + "…"
 
 
-def name_width(names: Iterable[str], *, minimum: int = NOTE_WIDTH, maximum: int = MAX_NAME) -> int:
-    """Column width for a set of names: their longest, clamped, never truncated."""
-    longest = max((len(name) for name in names), default=0)
-    return max(minimum, min(maximum, longest))
-
-
-def _position(index: int, total: int) -> str:
-    """``  3/5`` — the position column, shared by steps and notes."""
-    return f"{index}/{total}".rjust(POSITION_WIDTH)
-
-
-def note_line(kind: str, text: str = "", *, width: int = 0) -> str:
-    """A line that is not a step, e.g. ``   --  window  Telegram · client 900x700``."""
-    column = width or name_width([kind])
-    return f"{_NOTE_POSITION}  {kind.ljust(column)}  {text}".rstrip()
+def note_line(kind: str, text: str = "") -> str:
+    """A line that is not a step, e.g. ``-- window Telegram · client 900x700``."""
+    return f"{NOTE_MARK} {kind}" + (f" {text}" if text else "")
 
 
 def step_line(
@@ -111,24 +90,20 @@ def step_line(
     detail: str = "",
     *,
     attempts: int = 1,
-    width: int = 0,
     color: bool = False,
 ) -> str:
-    """One step, e.g. ``  3/5  chevron   ok        0.48 s  switcher already open``.
+    """One step, e.g. ``3/5 chevron ok 0.48 s — account switcher already open``.
 
-    ``width`` is the run's name column (:func:`name_width` over every step name),
-    which keeps the status and duration columns lined up across a run; a name
-    longer than the column is left whole rather than cut.
+    Single spaces throughout: the line is a sentence, not a row in a table, so it
+    survives a narrow terminal, a paste and ``awk`` in equal measure.
     """
-    column = width or name_width([name])
-    word = paint(status.ljust(STATUS_WIDTH), status, color=color)
-    line = f"{_position(index, total)}  {name.ljust(column)}  {word}"
-    line += f"{format_duration(seconds):>{DURATION_WIDTH}}"
+    line = f"{index}/{total} {name} {paint(status, status, color=color)}"
+    line += f" {format_duration(seconds)}"
     if attempts > 1:
-        detail = f"{detail} ({attempts} attempts)" if detail else f"{attempts} attempts"
+        line += f" ({attempts} attempts)"
     if detail:
-        line += f"  {detail}"
-    return line.rstrip()
+        line += f" — {detail}"
+    return line
 
 
 def header_line(
@@ -138,14 +113,14 @@ def header_line(
     *,
     dry_run: bool = False,
 ) -> str:
-    """``   --  run     tg-launcher 1.6.0 · telegram · 5 steps``."""
+    """``-- run tg-launcher 1.6.0 · telegram · 5 steps``."""
     steps = f"{total} step" + ("" if total == 1 else "s")
     suffix = f" {SEP} dry run" if dry_run else ""
     return note_line("run", f"tg-launcher {version} {SEP} {recipe} {SEP} {steps}{suffix}")
 
 
 def window_line(app: str, client: tuple[int, int] | None, note: str = "") -> str:
-    """``   --  window  Telegram · client 1254x1347 · focused``."""
+    """``-- window Telegram · client 1254x1347 · focused``."""
     parts = [app]
     if client is not None:
         parts.append(f"client {client[0]}{TIMES}{client[1]}")
@@ -182,20 +157,16 @@ def summary_line(
         return tally
 
     kind = "failed" if failed else "done"
-    label = paint(kind.ljust(name_width([kind])), kind, color=color)
-    return f"{_NOTE_POSITION}  {label}  {tally}"
+    return f"{NOTE_MARK} {paint(kind, kind, color=color)} {tally}"
 
 
 __all__ = [
-    "MAX_NAME",
-    "NOTE_WIDTH",
-    "POSITION_WIDTH",
+    "NOTE_MARK",
     "SEP",
     "SHORTEN_WIDTH",
     "TIMES",
     "format_duration",
     "header_line",
-    "name_width",
     "note_line",
     "paint",
     "shorten",

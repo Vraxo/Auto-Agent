@@ -9,14 +9,14 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 ### Changed
 
 * **The run log is one standard timed line per event.** Every line the launcher
-  writes is now `14:52:31.118  INFO   message` — local time with milliseconds, the
-  logging level, then the message — instead of a table with its own banner, window
-  line and footer shapes. A step keeps the parts that scan well inside its message
-  (`3/5  chevron  ok  0.48 s  account switcher already open`), with the name column
-  taken from the recipe and the durations right-aligned; everything that is not a
-  step (banner, window, "chat matched", footer) puts `--` in the position column, so
-  a note never reads as work that ran. Names are no longer truncated at 22
-  characters, so a failing line finally names the step that failed, the blank
+  writes is now `14:52:31.130  INFO   1/5 unlock ok 0.73 s — already unlocked` —
+  local time with milliseconds, the logging level, then the message — instead of a
+  table with its own banner, window line and footer shapes. The message is a plain
+  sentence with single spaces (no padding, nothing to fall apart in a narrow
+  window): `<position> <name> <status> <duration> — <detail>`. Everything that is not
+  a step starts with `--` instead of a position (banner, window, "chat matched",
+  footer), so a note never reads as work that ran. Names are no longer truncated at
+  22 characters, so a failing line finally names the step that failed, the blank
   separator line is gone, and failures no longer switch to a different format when
   they move to stderr.
 

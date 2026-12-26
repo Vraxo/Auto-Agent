@@ -144,7 +144,6 @@ def run_steps(
     """
     started = time.perf_counter()
     outcomes: list[StepOutcome] = []
-    width = logfmt.name_width(step.name for step in steps)
     color = get_settings().color
 
     for step in steps:
@@ -188,7 +187,6 @@ def run_steps(
                     elapsed_ms / 1000,
                     result.detail,
                     attempts=attempts,
-                    width=width,
                     color=color,
                 ),
             )
