@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import sys
 
 import pytest
@@ -86,6 +87,30 @@ def test_doctor_exit_code(monkeypatch) -> None:
 
     monkeypatch.setattr(doctor, "run_checks", lambda: [doctor.Check("x", "error", "bad")])
     assert main(["--doctor"]) == EXIT_WORKFLOW_FAILED
+
+
+def _formatted(level: int, message: str) -> str:
+    """Format one record the way the CLI prints it."""
+    from tg_launcher.app.cli import _RunFormatter
+
+    record = logging.LogRecord("tg_launcher.core.runner", level, __file__, 1, message, None, None)
+    record.created = 14 * 3600 + 52 * 60 + 31.118
+    record.msecs = 118
+    return _RunFormatter().format(record)
+
+
+def test_every_line_is_time_level_and_message() -> None:
+    line = _formatted(logging.INFO, "  3/5  chevron  ok        0.48 s  switcher open")
+
+    assert line == "14:52:31.118  INFO      3/5  chevron  ok        0.48 s  switcher open"
+
+
+def test_failures_keep_the_same_shape_as_everything_else() -> None:
+    """Moving to stderr must not change the line, only the stream."""
+    line = _formatted(logging.ERROR, "   --  failed  4/5 ok")
+
+    assert line.startswith("14:52:31.118  ERROR")
+    assert line.endswith("   --  failed  4/5 ok")
 
 
 def test_run_refuses_non_windows(caplog) -> None:
