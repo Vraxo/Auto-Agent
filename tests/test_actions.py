@@ -40,7 +40,7 @@ def test_sequence_runs_inner_steps_in_order() -> None:
     result = step_.fn(Context(hwnd=1))
     assert result.ok is True
     assert log == ["a", "b"]
-    assert "2 steps" in result.detail
+    assert "2/2 ok" in result.detail
 
 
 def test_sequence_stops_at_the_first_failure() -> None:

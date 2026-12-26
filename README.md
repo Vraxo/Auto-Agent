@@ -62,6 +62,7 @@ tg-launcher -v --debug                # verbose logs + screenshots of failed mat
 | `--doctor` | check Python, dependencies, templates, Telegram, DPI, settings |
 | `--list-steps` | print the steps of the recipe and exit |
 | `--debug` | debug logging **and** PNGs of frames that failed to match |
+| `--no-color` | never colour the run log (`NO_COLOR`/`TG_COLOR` also work) |
 | `-v/--verbose`, `-q/--quiet` | log level |
 | `--account N` | which account row to open, counting from the top (default `1`) |
 | `--chat NAME` | after the account picker, open this chat (default `Baraye Azadi App`) |
@@ -87,6 +88,7 @@ Everything is environment-driven, so nothing has to be edited in source:
 |---|---|---|
 | `TG_PASSCODE` | `1212` | Telegram local passcode |
 | `TG_DEBUG` | `0` | `1` enables debug logging + artifacts |
+| `TG_COLOR` | auto | `1`/`0` forces the run log's colour on or off |
 | `TG_LAUNCH_TIMEOUT` | `12` | seconds to wait for the app window |
 | `TG_STEP_TIMEOUT` | `4` | default timeout for a visual click step |
 | `TG_UNLOCK_TIMEOUT` | `6` | seconds to wait for lock screen / main UI |
@@ -185,7 +187,7 @@ changes to itself.
 
 | Layer | Modules | Runs on |
 |---|---|---|
-| Pure logic | `geometry`, `vision`, `detectors`, `unlock`, `actions`, `runner`, `steps`, `locator`, `process`, `config`, `uia` (tree records), `chats` (title matching) | any OS — unit-tested in CI |
+| Pure logic | `geometry`, `vision`, `detectors`, `unlock`, `actions`, `runner`, `steps`, `locator`, `process`, `config`, `uia` (tree records), `chats` (title matching), `logfmt` (run log) | any OS — unit-tested in CI |
 | Windows I/O | `capture`, `mouse`, `windows`, `dpi`, `lockscreen`, `interaction`, `debug` | Windows |
 | Recipes | `telegram_steps` (detectors/targets), `telegram_unlock` (screen), `telegram_chats` (open by name), `telegram`, `recipes`, `workflow` | mixed |
 | UX | `cli`, `doctor`, `__main__` | any OS |
@@ -228,6 +230,40 @@ With `--no-chat` the run stops after `first_account` and says so up front — `n
 chat requested: stopping after the account picker (drop --no-chat / set TG_CHAT
 to open one)` — so a shortened run is never mistaken for a chat that failed to
 open.
+
+### What a run looks like
+
+```
+tg-launcher 1.6.0 · telegram · 5 steps
+window     Telegram · client 1254×1347 · focused
+  1/5  unlock                  ok         0.73 s   already unlocked (main UI visible)
+  2/5  menu                    ok         0.13 s   clicked (45,60)
+  3/5  chevron                 ok         0.48 s   account switcher already open
+  4/5  first_account           ok         0.14 s   clicked account 1 of 5 at (104,221)
+  5/5  open_chat "Baraye Aza…  ok         0.21 s   clicked the "open" button in chat "Baraye Azadi App"
+
+done    5/5 ok · 1.69 s
+```
+
+Four rules make it scannable: every step says **where it is** (`3/5`, so a run that
+stops early cannot look finished); **columns never move** (names are padded from
+the recipe, durations are right-aligned and switch unit per magnitude — `0.73 s`,
+`12.4 s`, `1 m 05 s`); **only steps look like steps** (the banner, the window line
+and the footer have their own shapes); and the **footer counts from the recipe**,
+naming what failed:
+
+```
+  5/5  open_chat "Baraye Aza…  failed     6.02 s   chat "Baraye Azadi App" not found in 6s (visible: "PishikVPN Bot")
+```
+```
+failed  4/5 ok · 1 failed at open_chat "Baraye Azadi App" · 7.90 s
+```
+
+Colour marks the status word only — green `ok`, red `failed`, dim `skipped` — and
+only when stdout is a terminal. It is decoration, never information: the words are
+always there. `--no-color` (or `NO_COLOR`, or `TG_COLOR=0`) turns it off. When a
+run fails its footer is written to stderr at error level, so `--quiet` still shows
+the one line that matters.
 
 ### Detection notes
 

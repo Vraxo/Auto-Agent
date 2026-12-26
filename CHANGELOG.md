@@ -14,10 +14,27 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
   before — title matching over the accessibility tree, the button inside the row,
   never the row — only its default changed.
 
+### Changed
+
+* **The run log is a numbered table.** Steps were `[menu] ok (127 ms) — …`, which
+  could not tell a finished run from one that stopped early, mixed units, and gave
+  the window line and the summary the same shape as a step. Now every line names
+  its position (`3/5`), columns are fixed (names padded from the recipe, durations
+  right-aligned as `0.73 s` / `12.4 s` / `1 m 05 s`), and the footer counts from
+  the recipe: `done    5/5 ok · 1.69 s` or
+  `failed  4/5 ok · 1 failed at open_chat "Baraye Azadi App" · 7.90 s`.
+  `RunReport.summary()` follows the same wording; `RunReport.tally()` is the same
+  line without its label, which is what a failure footer uses so the log level
+  does not repeat it.
+
 ### Added
 
 * `--no-chat` stops after the account picker (and says so), for a run that only
   needs the account switch. `TG_CHAT=` with an empty value does the same.
+* Colour for the status word only (green `ok`, red `failed`, dim `skipped`), on
+  when stdout is a terminal and the terminal understands ANSI. `--no-color`,
+  `NO_COLOR` and `TG_COLOR=1|0` decide it; `--quiet` still prints a failed
+  footer because it goes to stderr at error level.
 * `Settings.with_chat()` / `configure_chat()`: turning the step off needs an
   explicit method, because settings have always ignored `None` overrides.
 

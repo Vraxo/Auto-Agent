@@ -8,6 +8,7 @@ Environment variable         Meaning
 ===========================  =======================================
 ``TG_PASSCODE``              Telegram local passcode (default ``1212``)
 ``TG_DEBUG``                 ``1`` enables debug logging + artifacts
+``TG_COLOR``                 ``1``/``0`` forces the run log's colour on or off
 ``TG_LAUNCH_TIMEOUT``        Seconds to wait for the app window
 ``TG_STEP_TIMEOUT``          Default timeout for a visual click step
 ``TG_UNLOCK_TIMEOUT``        Seconds to wait for lock screen / main UI
@@ -148,6 +149,8 @@ class Settings:
 
     debug: bool = False
     debug_dir: Path = _REPO_ROOT / "debug"
+    #: Colour the run log; enabled by the CLI only when a terminal is watching.
+    color: bool = False
 
     launch_timeout: float = 12.0
     step_timeout: float = 4.0

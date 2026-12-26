@@ -213,3 +213,65 @@ def test_unknown_chat_click_mode_is_rejected() -> None:
 @pytest.mark.skipif(sys.platform == "win32", reason="on Windows it really looks at the app")
 def test_list_chats_needs_windows() -> None:
     assert main(["--list-chats"]) == EXIT_UNSUPPORTED
+
+
+class _Stream:
+    """A stand-in for stdout: ``isatty`` is the only thing the colour check needs."""
+
+    def __init__(self, tty: bool) -> None:
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        return self._tty
+
+
+def test_colour_needs_a_terminal(monkeypatch) -> None:
+    from tg_launcher.cli import use_color
+
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("TG_COLOR", raising=False)
+    monkeypatch.setattr("os.name", "posix")
+
+    assert use_color(_Stream(tty=True)) is True
+    assert use_color(_Stream(tty=False)) is False
+    assert use_color(_Stream(tty=True), no_color=True) is False
+
+
+def test_no_color_environment_variable_wins(monkeypatch) -> None:
+    from tg_launcher.cli import use_color
+
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("TG_COLOR", "1")
+
+    assert use_color(_Stream(tty=True)) is False
+
+
+def test_tg_color_forces_colour_on_or_off(monkeypatch) -> None:
+    from tg_launcher.cli import use_color
+
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TG_COLOR", "1")
+    assert use_color(_Stream(tty=False)) is True  # piping to a file on purpose
+
+    monkeypatch.setenv("TG_COLOR", "0")
+    assert use_color(_Stream(tty=True)) is False
+
+    monkeypatch.setenv("TG_COLOR", "maybe")
+    monkeypatch.setattr("os.name", "posix")
+    assert use_color(_Stream(tty=True)) is True
+
+
+def test_no_color_flag_reaches_the_settings(monkeypatch) -> None:
+    from tg_launcher.config import get_settings, reset_settings
+
+    reset_settings()
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TG_COLOR", "1")
+    try:
+        assert main(["--no-color", "--list-apps"]) == EXIT_OK
+        assert get_settings().color is False
+
+        assert main(["--list-apps"]) == EXIT_OK
+        assert get_settings().color is True
+    finally:
+        reset_settings()
