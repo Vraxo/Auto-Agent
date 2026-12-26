@@ -89,27 +89,49 @@ def test_doctor_exit_code(monkeypatch) -> None:
     assert main(["--doctor"]) == EXIT_WORKFLOW_FAILED
 
 
-def _formatted(level: int, message: str) -> str:
-    """Format one record the way the CLI prints it."""
-    from tg_launcher.app.cli import _RunFormatter
-
+def _record(level: int, message: str) -> logging.LogRecord:
     record = logging.LogRecord("tg_launcher.core.runner", level, __file__, 1, message, None, None)
     record.created = 14 * 3600 + 52 * 60 + 31.118
     record.msecs = 118
-    return _RunFormatter().format(record)
+    return record
 
 
-def test_every_line_is_time_level_and_message() -> None:
+def _formatted(level: int, message: str, *, dated: bool = False) -> str:
+    """Format one record the way the CLI prints it: console shape unless dated."""
+    from tg_launcher.app.cli import _RunFormatter
+
+    return _RunFormatter(dated=dated).format(_record(level, message))
+
+
+def test_a_terminal_gets_time_level_and_message() -> None:
     line = _formatted(logging.INFO, "Step 3/5 chevron: ok in 0.48s - switcher open")
 
+    assert line == "14:52:31.118 INFO Step 3/5 chevron: ok in 0.48s - switcher open"
+
+
+def test_a_redirected_run_also_gets_the_date() -> None:
+    """A file read tomorrow cannot rely on "today"."""
+    line = _formatted(logging.INFO, "Step 3/5 chevron: ok in 0.48s - switcher open", dated=True)
+
     assert line == "1970-01-01 14:52:31.118 INFO Step 3/5 chevron: ok in 0.48s - switcher open"
+
+
+def test_the_date_follows_the_stream_not_the_level() -> None:
+    """A terminal and a file differ in the prefix, and nowhere else."""
+    from tg_launcher.app.cli import _formatter_for
+
+    console = _formatter_for(_Stream(tty=True)).format(_record(logging.ERROR, "Failed: 0/1 ok"))
+    a_file = _formatter_for(_Stream(tty=False)).format(_record(logging.ERROR, "Failed: 0/1 ok"))
+
+    assert console == "14:52:31.118 ERROR Failed: 0/1 ok"
+    assert a_file == "1970-01-01 14:52:31.118 ERROR Failed: 0/1 ok"
 
 
 def test_failures_keep_the_same_shape_as_everything_else() -> None:
     """Moving to stderr must not change the line, only the stream."""
     line = _formatted(logging.ERROR, "Failed: 4/5 ok in 7.90s")
 
-    assert line.startswith("1970-01-01 14:52:31.118 ERROR ")
+    assert line.startswith("14:52:31.118 ERROR ")
     assert line.endswith("Failed: 4/5 ok in 7.90s")
 
 

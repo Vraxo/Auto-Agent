@@ -243,29 +243,32 @@ open.
 ### What a run looks like
 
 ```
-2026-12-26 15:30:37.921 INFO Starting tg-launcher 1.6.0 (telegram, 5 steps)
-2026-12-26 15:30:38.071 INFO Found window Telegram (1254x1347, focused)
-2026-12-26 15:30:38.172 INFO Step 1/5 unlock: ok in 0.73s - already unlocked (main UI visible)
-2026-12-26 15:30:38.250 INFO Step 2/5 menu: ok in 0.13s - clicked (45,60), score=1.00
-2026-12-26 15:30:38.740 INFO Step 3/5 chevron: ok in 0.48s - account switcher already open at (293,154)
-2026-12-26 15:30:38.880 INFO Step 4/5 first_account: ok in 0.14s - clicked account 1 of 5 at (104,221)
-2026-12-26 15:30:39.010 INFO Chat "Baraye Azadi App" matched row "Bot, Baraye Azadi App, Muted, …"
-2026-12-26 15:30:39.240 INFO Step 5/5 open_chat "Baraye Azadi App": ok in 0.21s - clicked the "open" button in "Baraye Azadi App"
-2026-12-26 15:30:39.250 INFO Done: 5/5 ok in 1.33s
+15:30:37.921 INFO Starting tg-launcher 1.6.0 (telegram, 5 steps)
+15:30:38.071 INFO Found window Telegram (1254x1347, focused)
+15:30:38.172 INFO Step 1/5 unlock: ok in 0.73s - already unlocked (main UI visible)
+15:30:38.250 INFO Step 2/5 menu: ok in 0.13s - clicked (45,60), score=1.00
+15:30:38.740 INFO Step 3/5 chevron: ok in 0.48s - account switcher already open at (293,154)
+15:30:38.880 INFO Step 4/5 first_account: ok in 0.14s - clicked account 1 of 5 at (104,221)
+15:30:39.010 INFO Chat "Baraye Azadi App" matched row "Bot, Baraye Azadi App, Muted, …"
+15:30:39.240 INFO Step 5/5 open_chat "Baraye Azadi App": ok in 0.21s - clicked the "open" button in "Baraye Azadi App"
+15:30:39.250 INFO Done: 5/5 ok in 1.33s
 ```
 
-That is a normal application log: `date time LEVEL message`, one sentence per event,
+That is a normal application log: `time LEVEL message`, one sentence per event,
 plain ASCII, single spaces — no columns, no padding, nothing to fall apart in a
-narrow terminal, and `awk '{print $3}'` still gets the level. A step says three
-things because the log has to be diagnosable on its own: **where it is** (`Step 3/5`,
-so a run that stopped early cannot look finished), what happened (`ok` / `failed` /
-`skipped`) and how long it took (`0.48s`, `12.4s`, `1m05s`). Step names are **never
-cut** — a failing line has to name the step that failed. Retries show up where they
-happened, and so does anything else worth knowing:
+narrow terminal, and `awk '{print $2}'` still gets the level. The console shows the
+time alone, because you are watching the run right now; redirect it (`> run.log`) and
+every line gains the date — `2026-12-26 15:30:37.921 INFO …` — since a file read
+tomorrow cannot rely on "today". A step says three things because the log has to be
+diagnosable on its own: **where it is** (`Step 3/5`, so a run that stopped early
+cannot look finished), what happened (`ok` / `failed` / `skipped`) and how long it
+took (`0.48s`, `12.4s`, `1m05s`). Step names are **never cut** — a failing line has
+to name the step that failed. Retries show up where they happened, and so does
+anything else worth knowing:
 
 ```
-2026-12-26 15:30:45.526 ERROR Step 5/5 open_chat "Baraye Azadi App": failed in 6.02s (2 attempts) - chat "Baraye Azadi App" is there, but its row has no "open" button (use --chat-click row to click the row instead)
-2026-12-26 15:30:45.536 ERROR Failed: 4/5 ok, 1 failed at open_chat "Baraye Azadi App" in 7.90s
+15:30:45.526 ERROR Step 5/5 open_chat "Baraye Azadi App": failed in 6.02s (2 attempts) - chat "Baraye Azadi App" is there, but its row has no "open" button (use --chat-click row to click the row instead)
+15:30:45.536 ERROR Failed: 4/5 ok, 1 failed at open_chat "Baraye Azadi App" in 7.90s
 ```
 
 The level carries the outcome, so the line that explains a broken run is never the one
@@ -274,9 +277,9 @@ that did not do its job) and `failed` is `ERROR`. Warnings and errors go to stde
 `--quiet` shows exactly the lines worth reading:
 
 ```
-2026-12-26 15:40:20.910 WARNING Step 1/3 unlock: skipped in 0.00s - no lock screen
-2026-12-26 15:40:20.910 ERROR Step 3/3 chevron: failed in 0.00s - chat not found in 6s
-2026-12-26 15:40:20.911 ERROR Failed: 1/3 ok, 1 failed at chevron in 0.00s
+15:40:20.910 WARNING Step 1/3 unlock: skipped in 0.00s - no lock screen
+15:40:20.910 ERROR Step 3/3 chevron: failed in 0.00s - chat not found in 6s
+15:40:20.911 ERROR Failed: 1/3 ok, 1 failed at chevron in 0.00s
 ```
 
 The footer counts every step that produced an outcome — so a `Step 3/4` next to a
