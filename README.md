@@ -264,17 +264,26 @@ cut** — a failing line has to name the step that failed. Retries show up where
 happened, and so does anything else worth knowing:
 
 ```
-2026-12-26 15:30:45.526 INFO Step 5/5 open_chat "Baraye Azadi App": failed in 6.02s (2 attempts) - chat "Baraye Azadi App" is there, but its row has no "open" button (use --chat-click row to click the row instead)
+2026-12-26 15:30:45.526 ERROR Step 5/5 open_chat "Baraye Azadi App": failed in 6.02s (2 attempts) - chat "Baraye Azadi App" is there, but its row has no "open" button (use --chat-click row to click the row instead)
 2026-12-26 15:30:45.536 ERROR Failed: 4/5 ok, 1 failed at open_chat "Baraye Azadi App" in 7.90s
 ```
 
-The footer counts every step that produced an outcome — so `Step 3/4` above it, next
-to a `2/3 ok` footer, is what tells you the run stopped at step 3 — and it names what
-failed. Colour marks the status word only — green `ok`, red `failed`, dim `skipped`,
-plus `Done`/`Failed` — and only when stdout is a terminal; it is decoration, never
-information, so `--no-color` (or `NO_COLOR`, or `TG_COLOR=0`) turns it off. When a run
-fails its footer is written to stderr at error level, so `--quiet` still shows the one
-line that matters.
+The level carries the outcome, so the line that explains a broken run is never the one
+that gets filtered away: `ok` is `INFO`, `skipped` is `WARNING` (a best-effort step
+that did not do its job) and `failed` is `ERROR`. Warnings and errors go to stderr, so
+`--quiet` shows exactly the lines worth reading:
+
+```
+2026-12-26 15:40:20.910 WARNING Step 1/3 unlock: skipped in 0.00s - no lock screen
+2026-12-26 15:40:20.910 ERROR Step 3/3 chevron: failed in 0.00s - chat not found in 6s
+2026-12-26 15:40:20.911 ERROR Failed: 1/3 ok, 1 failed at chevron in 0.00s
+```
+
+The footer counts every step that produced an outcome — so a `Step 3/4` next to a
+`2/3 ok` footer is what tells you the run stopped at step 3 — and it names what failed.
+Colour marks the status word only — green `ok`, yellow `skipped`, red `failed`, plus
+`Done`/`Failed` — and only when stdout is a terminal; it is decoration, never
+information, so `--no-color` (or `NO_COLOR`, or `TG_COLOR=0`) turns it off.
 
 ### Detection notes
 

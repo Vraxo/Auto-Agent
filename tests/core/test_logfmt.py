@@ -84,6 +84,13 @@ def test_colour_only_wraps_the_status_word() -> None:
     assert line == "Step 1/1 menu: \033[32mok\033[0m in 0.10s - clicked (1,2)"
 
 
+def test_colour_matches_the_level_each_status_logs_at() -> None:
+    """Green ok/INFO, yellow skipped/WARNING, red failed/ERROR."""
+    assert logfmt.paint("ok", "ok", color=True) == "\033[32mok\033[0m"
+    assert logfmt.paint("skipped", "skipped", color=True) == "\033[33mskipped\033[0m"
+    assert logfmt.paint("failed", "failed", color=True) == "\033[1;31mfailed\033[0m"
+
+
 def test_unknown_status_is_never_coloured() -> None:
     assert logfmt.paint("weird", "weird", color=True) == "weird"
 
