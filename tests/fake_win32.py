@@ -17,6 +17,17 @@ PID = 777
 
 
 @dataclass
+class FakeWindow:
+    """A top-level window of the app: where it is, how big, what it says."""
+
+    title: str
+    origin: tuple[int, int] = (300, 120)
+    client_size: tuple[int, int] = (420, 700)
+    visible: bool = True
+    iconic: bool = False
+
+
+@dataclass
 class FakeDesktop:
     """Minimal desktop state the fake win32 modules read and write."""
 
@@ -37,6 +48,23 @@ class FakeDesktop:
     keys: list[tuple[int, int]] = field(default_factory=list)
     #: Called after every left-click, e.g. to advance a frame sequence.
     on_click: Any = None
+    #: The app's *other* windows, keyed by handle: a bot's page opens in one.
+    windows: dict[int, FakeWindow] = field(default_factory=dict)
+
+    def add_window(self, title: str, **kwargs: Any) -> int:
+        """Add a second window of the same process; returns its handle."""
+        hwnd = 5000 + len(self.windows) + 1
+        self.windows[hwnd] = FakeWindow(title, **kwargs)
+        return hwnd
+
+    def look(self, hwnd: int) -> tuple[str, tuple[int, int], tuple[int, int], bool, bool] | None:
+        """``(title, origin, client_size, visible, iconic)`` for a known window."""
+        if hwnd == self.hwnd:
+            return self.title, self.origin, self.client_size, self.visible, self.iconic
+        window = self.windows.get(hwnd)
+        if window is None:
+            return None
+        return window.title, window.origin, window.client_size, window.visible, window.iconic
 
 
 def _module(name: str) -> types.ModuleType:
@@ -71,17 +99,33 @@ def install() -> FakeDesktop:
     )
 
     def is_window(hwnd: int) -> bool:
-        return hwnd == desktop.hwnd
+        return desktop.look(hwnd) is not None
+
+    def origin_of(hwnd: int) -> tuple[int, int]:
+        found = desktop.look(hwnd)
+        return desktop.origin if found is None else found[1]
 
     def client_to_screen(hwnd: int, point: tuple[int, int]) -> tuple[int, int]:
-        return point[0] + desktop.origin[0], point[1] + desktop.origin[1]
+        origin = origin_of(hwnd)
+        return point[0] + origin[0], point[1] + origin[1]
 
     def screen_to_client(hwnd: int, point: tuple[int, int]) -> tuple[int, int]:
-        return point[0] - desktop.origin[0], point[1] - desktop.origin[1]
+        origin = origin_of(hwnd)
+        return point[0] - origin[0], point[1] - origin[1]
 
     def enum_windows(callback: Any, param: Any) -> bool:
-        callback(desktop.hwnd, param)
+        for hwnd in (desktop.hwnd, *desktop.windows):
+            callback(hwnd, param)
         return True
+
+    def window_text(hwnd: int) -> str:
+        found = desktop.look(hwnd)
+        return found[0] if found is not None else ""
+
+    def client_rect(hwnd: int) -> tuple[int, int, int, int]:
+        found = desktop.look(hwnd)
+        width, height = desktop.client_size if found is None else found[2]
+        return 0, 0, width, height
 
     def set_foreground(hwnd: int) -> int:
         desktop.foreground = hwnd
@@ -91,13 +135,13 @@ def install() -> FakeDesktop:
     _bind(
         win32gui,
         IsWindow=is_window,
-        IsWindowVisible=lambda hwnd: desktop.visible and is_window(hwnd),
-        IsIconic=lambda hwnd: desktop.iconic and is_window(hwnd),
+        IsWindowVisible=lambda hwnd: bool(desktop.look(hwnd) and desktop.look(hwnd)[3]),
+        IsIconic=lambda hwnd: bool(desktop.look(hwnd) and desktop.look(hwnd)[4]),
         GetForegroundWindow=lambda: desktop.foreground,
         SetForegroundWindow=set_foreground,
         ShowWindow=lambda hwnd, cmd: None,
-        GetWindowText=lambda hwnd: desktop.title if is_window(hwnd) else "",
-        GetClientRect=lambda hwnd: (0, 0, *desktop.client_size),
+        GetWindowText=window_text,
+        GetClientRect=client_rect,
         ClientToScreen=client_to_screen,
         ScreenToClient=screen_to_client,
         EnumWindows=enum_windows,

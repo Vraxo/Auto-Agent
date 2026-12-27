@@ -323,6 +323,17 @@ card is on screen whole. What the frame shows is the only input — no page heig
 pixel counts. Then it presses the first card that still draws a button, and looks
 again to see whether the card stopped drawing it.
 
+**The page may live in a window of its own.** Telegram gives a bot's mini-app its own
+window, and the page is *there* while the window it was opened from keeps showing the
+chat. That has to be handled, not ignored: a capture is of a screen region, so a
+window hidden behind another cannot be read at all, and every pointer action raises
+its own window — which is exactly how the page ends up hidden and unreadable while the
+run waits for cards that are on screen somewhere behind. So the app's other windows are
+looked at first (roomiest first, each raised before it is read), the chat window last,
+and everything — the scroll, the click, the check afterwards — happens in whichever
+window the cards were found in. A window that is still opening gets a moment: the chat
+is opened first and the page follows it. `-v` logs the windows it considered.
+
 ```
 19:42:35.010 DEBUG the reward list is in view after 1 scrolls (4 cards)
 19:42:35.010 INFO  the daily reward was already claimed
@@ -430,6 +441,11 @@ as an "Add account" row) may still count as a row, but never before them.
   button is a solid block against the card's own background, so a glyph or a label
   never reads as a button. Both tests are relative to what surrounds them, which is
   what makes a light theme read exactly like a dark one.
+* **Windows of their own** — an app's other windows are found by walking its process's
+  top-level windows and keeping the ones that can actually be read (visible, restored,
+  not cloaked, big enough), roomiest first. A window that cannot be read is never a
+  candidate, because a capture of a covered window silently returns whatever is in
+  front of it.
 
 ## Debugging
 

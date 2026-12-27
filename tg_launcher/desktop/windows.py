@@ -13,6 +13,7 @@ import logging
 import time
 from collections.abc import Callable
 from ctypes import wintypes
+from dataclasses import dataclass
 from typing import Any
 
 import pywintypes
@@ -160,6 +161,65 @@ def find_window_for_pids(
         if visible:
             return hwnd
     return matches[0][0]
+
+
+@dataclass(frozen=True)
+class WindowInfo:
+    """A top-level window, its title and the size of its client area."""
+
+    hwnd: int
+    title: str
+    width: int
+    height: int
+
+
+def sibling_windows(
+    hwnd: int,
+    *,
+    min_width: int = 160,
+    min_height: int = 160,
+    limit: int = 6,
+) -> list[WindowInfo]:
+    """The same app's *other* usable windows, roomiest first.
+
+    An app may put part of itself in a window of its own — Telegram gives a bot's
+    mini-app one, with the chat left behind in the window it was opened from.
+    Both belong to one process, so they are found by walking that process's
+    top-level windows and dropping the one that was passed in.
+    """
+    if not hwnd:
+        return []
+    try:
+        _, pid = win32process.GetWindowThreadProcessId(hwnd)
+    except Exception as exc:
+        log.debug("could not read the window's process: %s", exc)
+        return []
+
+    found: list[WindowInfo] = []
+
+    def enum_callback(candidate: int, _param: object) -> bool:
+        if candidate == hwnd:
+            return True
+        try:
+            _, candidate_pid = win32process.GetWindowThreadProcessId(candidate)
+        except pywintypes.error:
+            return True
+        if candidate_pid != pid or not is_usable(candidate):
+            return True
+        width, height = get_client_size(candidate)
+        if width < min_width or height < min_height:
+            return True
+        found.append(WindowInfo(candidate, win32gui.GetWindowText(candidate), width, height))
+        return True
+
+    try:
+        win32gui.EnumWindows(enum_callback, None)
+    except pywintypes.error as exc:
+        if exc.args and exc.args[0] not in (0, 109):  # 109: ERROR_BROKEN_PIPE
+            raise
+
+    found.sort(key=lambda info: info.width * info.height, reverse=True)
+    return found[:limit]
 
 
 def wait_for_window(
