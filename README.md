@@ -318,10 +318,16 @@ the whole model, and neither needs a colour table:
    claimed-or-not question.
 
 The step scrolls the way a person would: back to the top first (a card is only "the
-first" from up there), then one nudge at a time, looking after each, until the top
-card is on screen whole. What the frame shows is the only input — no page height, no
-pixel counts. Then it presses the first card that still draws a button, and looks
-again to see whether the card stopped drawing it.
+first" from up there), then a quarter turn of the wheel at a time, waiting for the page
+to stop moving between looks, until the top card is on screen whole. The small step is
+the point. A browser scales its scrolling by the wheel delta it is given, so a quarter
+notch moves the page a fraction of a card: a card can enter the frame between two looks
+but cannot cross it unseen, which is what makes "the first card I can see" the page's
+first card. Whole notches, two at a time, were enough to carry the first card out of
+frame and leave the second exactly where the first had been — a frame that looks
+exactly like a list which simply starts at card two. What the frame shows is the only
+input — no page height, no pixel counts. Then it presses the first card that still
+draws a button, and looks again to see whether the card stopped drawing it.
 
 **The page may live in a window of its own.** Telegram gives a bot's mini-app its own
 window, and the page is *there* while the window it was opened from keeps showing the
@@ -349,9 +355,15 @@ so and takes the next card that still offers something — a run that stopped at
 nothing is left it says `Every reward was already claimed` and touches nothing, so
 the step is safe to run twice.
 
-What a click did not change is not reported as success: if the card still offers a
-button afterwards, the step fails and says which button it pressed and what it still
-sees. The step is optional, though: a page that is slow or laid out differently ends
+What a click did not change is not reported as success: if the same card, in its own
+place, still offers the same-sized button when the page is read a second and a third
+time, the step fails and says which button it pressed and what it still sees. Reading
+it more than once is what keeps a card that is still redrawing from being mistaken for
+one that ignored the click. A page that comes back *different* is not a failed click
+either: a claimed card usually redraws and the cards below slide up, so a button
+sitting where the pressed one was belongs to another card. When the step can tell that
+much but cannot pin the pressed card down, it says so — `the card redrew afterwards, so
+the click could not be confirmed` — instead of calling a click that worked skipped. The step is optional, though: a page that is slow or laid out differently ends
 the run as `Skipped claim_rewards (the page never showed a list of rewards …)` rather
 than undoing a run that already opened the bot. A dry run scrolls — the rewards are
 below the fold, so it has to — but it never clicks, and says which button it would

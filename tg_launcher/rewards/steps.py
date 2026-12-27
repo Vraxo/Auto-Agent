@@ -19,6 +19,8 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 from tg_launcher.core.config import get_settings
 from tg_launcher.core.runner import Context, Step, StepResult
 from tg_launcher.desktop.interaction import click_at_client, scroll_at_client
@@ -30,16 +32,33 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 log = logging.getLogger(__name__)
 
-#: Wheel notches per look while hunting for the card list.
-SCROLL_NOTCHES = 2
+#: Wheel notches per look while hunting for the card list — a quarter of one, and
+#: the reason the hunt cannot skip a card. A browser scales its scrolling by the
+#: wheel delta it is handed, so a quarter notch moves the page about a quarter of
+#: a notch's worth of pixels: far less than a card. A card can then enter the
+#: frame between two looks but cannot cross it unseen, which is what makes "the
+#: first card I can see" the page's first card. Whole notches, two at a time, are
+#: enough to carry one card out of frame and land the next card in its place.
+SCROLL_NOTCHES = 0.25
+#: What the step falls back to when the page ignores a fraction of a notch: doing
+#: nothing at all is worse than a bigger step.
+MAX_SCROLL_NOTCHES = 2.0
 #: Notches per nudge while returning to the top of the page.
 REWIND_NOTCHES = 8
 #: How many nudges to spend finding the top before giving up on it.
 REWIND_CHUNKS = 8
-#: Seconds to let a scroll settle before looking again.
-SCROLL_SETTLE = 0.25
+#: Seconds between looks while waiting for a scroll to stop.
+SETTLE_STEP = 0.06
+#: How long a scroll gets to stop moving before it is read as finished.
+SETTLE_LIMIT = 0.9
+#: Mean pixel change that counts as "the page moved" rather than flickered.
+MOVE_THRESHOLD = 2.0
+#: Pixels a card may wander and still be read as the same card in the same place.
+CARD_TOLERANCE = 6
 #: Seconds to wait after a click before looking again.
 VERIFY_DELAY = 0.6
+#: How many times a click that looks ignored is read again before it is called dead.
+VERIFY_TRIES = 3
 #: Seconds to let a page window that is still opening appear before giving up on it.
 PAGE_WINDOW_WAIT = 2.0
 #: Where on the page the wheel is turned, as a share of the client area: over the
@@ -49,24 +68,48 @@ WHEEL_AT = (0.5, 0.4)
 
 @dataclass(frozen=True)
 class Sight:
-    """One look at the page: what it shows, and how big the window was."""
+    """One look at the page: what it shows, and a copy of what it saw."""
 
     cards: list[CardRow]
-    width: int
-    height: int
+    frame: np.ndarray
+
+    @property
+    def width(self) -> int:
+        return int(self.frame.shape[1])
+
+    @property
+    def height(self) -> int:
+        return int(self.frame.shape[0])
 
     @property
     def settled(self) -> bool:
-        """True when the first card is on screen whole.
+        """True when the first card's lower half is fully on screen.
 
-        A band that reaches past either edge belongs to a card the frame only
-        half shows — the one above it has scrolled away, which is exactly the
-        case where "the first card I can see" is not the page's first card.
+        Only the bottom edge is interesting: the hunt approaches from above in
+        steps smaller than a card, so a card can enter the frame but never leave
+        it between two looks — the first card in a frame is the page's first card.
+        What is left to wait for is room below it, because a card cut off at the
+        bottom hides the button this step is about to press.
         """
         if not self.cards:
             return False
-        first = self.cards[0]
-        return first.top >= 0 and first.bottom < self.height
+        return self.cards[0].bottom < self.height
+
+
+def _page_moved(before: np.ndarray, after: np.ndarray) -> bool:
+    """Whether two frames show a page that moved, rather than one that flickered.
+
+    A wheel turns into an animated scroll in a web view: reading the frame too
+    early measures a page that is still travelling, and the next notch adds to
+    that travel. Two frames that differ across most of their pixels have moved;
+    a spinner or a blinking cursor does not come close.
+    """
+    if before.shape != after.shape:
+        return True
+    if not before.size:  # nothing to compare: a window that showed no frame
+        return False
+    delta = np.abs(before.astype(np.int16) - after.astype(np.int16))
+    return float(delta.mean()) > MOVE_THRESHOLD
 
 
 def is_rewards_chat(chat: str | None, rewards_chat: str | None) -> bool:
@@ -87,16 +130,64 @@ def _look(ctx: Context) -> Sight | None:
         return None
     if frame is None:
         return None
-    return Sight(cards=find_cards(frame), width=frame.shape[1], height=frame.shape[0])
+    return Sight(cards=find_cards(frame), frame=frame)
 
 
-def _changed(before: Sight, after: Sight) -> bool:
-    """Whether two looks show a different shape of page (a scroll that moved)."""
-    if (before.width, before.height) != (after.width, after.height):
-        return True
-    return [(card.cy, card.top, card.bottom) for card in before.cards] != [
-        (card.cy, card.top, card.bottom) for card in after.cards
-    ]
+def _settle(page: Context, previous: Sight | None) -> Sight | None:
+    """Keep looking until the page stops moving, so its travel is not a jump."""
+    sight = _look(page)
+    deadline = time.monotonic() + SETTLE_LIMIT
+    while (
+        sight is not None
+        and previous is not None
+        and _page_moved(previous.frame, sight.frame)
+        and time.monotonic() < deadline
+    ):
+        time.sleep(SETTLE_STEP)
+        previous, sight = sight, _look(page)
+    return sight or previous
+
+
+def _same_card(before: CardRow, after: CardRow) -> bool:
+    """Whether two rows describe the one card in the one place.
+
+    Compared by where the card sits rather than by a pixel-perfect picture: a
+    card that has not moved keeps its band, while the card that slides up into a
+    claimed card's slot arrives at a different place and is a different card.
+    """
+    return (
+        abs(before.top - after.top) <= CARD_TOLERANCE
+        and abs(before.bottom - after.bottom) <= CARD_TOLERANCE
+    )
+
+
+def _pressed_card_after(cards: list[CardRow], pressed: CardRow, after: Sight) -> str:
+    """Read what became of the card that was just pressed.
+
+    The list reflows under a click: a claimed card stops drawing its button, the
+    cards below it slide up, and a card can land exactly where the pressed one
+    stood. So asking "is there a button where I clicked?" answers the wrong
+    question — it finds whichever card moved there. This looks for the pressed
+    card itself, and only reports ``same`` when that card is still in its place
+    with its own button untouched, which is the one case that means the press did
+    nothing. ``gone`` is proof; ``changed`` and ``moved`` are honest ways of
+    saying the page came back different but the click could not be pinned down.
+    """
+    match = next((row for row in after.cards if _same_card(pressed, row)), None)
+    if match is not None:
+        if match.action is None:
+            return "gone"
+        same_button = (
+            pressed.action is not None
+            and abs(match.action.width - pressed.action.width) <= CARD_TOLERANCE
+            and abs(match.action.height - pressed.action.height) <= CARD_TOLERANCE
+        )
+        return "same" if same_button else "changed"
+    offers_before = sum(1 for row in cards if row.action is not None)
+    offers_after = sum(1 for row in after.cards if row.action is not None)
+    if offers_after < offers_before:
+        return "gone"
+    return "moved"
 
 
 def _wheel_point(sight: Sight) -> tuple[int, int]:
@@ -138,22 +229,27 @@ def _scroll_to_rewards(ctx: Context, timeout: float) -> tuple[Sight | None, int,
 
     point = _wheel_point(sight)
     # Back to the top: the list's first card is only "the first" from up there.
-    # Wheel until the page stops moving — a page still rendering and a page at
-    # its top look the same, and both mean "nothing more to gain here".
+    # Wheel until the page stops moving — a page still rendering and a page at its
+    # top look the same, and both mean "nothing more to gain here".
     for _ in range(REWIND_CHUNKS):
         scroll_at_client(ctx, point[0], point[1], REWIND_NOTCHES)
-        time.sleep(SCROLL_SETTLE)
-        moved = _look(ctx)
-        if moved is None or not _changed(sight, moved):
+        moved = _settle(ctx, sight)
+        if moved is None or not _page_moved(sight.frame, moved.frame):
+            sight = moved or sight
             break
         sight = moved
         point = _wheel_point(moved)
 
+    # Then down a fraction of a notch at a time, waiting for the page to stop
+    # between looks: a quarter notch moves a fraction of a card, so the first look
+    # that shows any card still shows the *first* card. Whole notches, two at a
+    # time, can carry a card right past the frame between two looks — and then the
+    # top of the list looks exactly like a list whose first card is simply gone.
     deadline = time.monotonic() + timeout
     scrolls = 0
     most_seen = 0
+    step = SCROLL_NOTCHES
     while True:
-        sight = _look(ctx)
         if sight is not None:
             most_seen = max(most_seen, len(sight.cards))
             if sight.settled:
@@ -165,9 +261,16 @@ def _scroll_to_rewards(ctx: Context, timeout: float) -> tuple[Sight | None, int,
                 return sight, scrolls, most_seen
         if time.monotonic() >= deadline:
             return None, scrolls, most_seen
-        scroll_at_client(ctx, point[0], point[1], -SCROLL_NOTCHES)
+        scroll_at_client(ctx, point[0], point[1], -step)
         scrolls += 1
-        time.sleep(SCROLL_SETTLE)
+        moved = _settle(ctx, sight)
+        if sight is not None and moved is not None and not _page_moved(sight.frame, moved.frame):
+            # The wheel turned and the page did not: some web views round a
+            # fraction of a notch away instead of scrolling by it. Ask for more —
+            # a bigger step is a risk, a page that never moves is a certainty.
+            step = min(step * 2, MAX_SCROLL_NOTCHES)
+            log.debug("the page did not move; turning the wheel %g notches at a time", step)
+        sight = moved or sight
 
 
 @dataclass(frozen=True)
@@ -302,13 +405,30 @@ def claim_rewards_step(*, timeout: float | None = None) -> Step:
         click_at_client(page, action.cx, action.cy)
         ctx.record("rewards", where)
         log.debug("clicked %s", where)
-        time.sleep(VERIFY_DELAY)
-
         claimed = "Claimed the daily reward" if daily else "Claimed another reward"
         pressed = (
             "Clicked the daily reward's button" if daily else "Clicked another reward's button"
         )
-        after = _look(page)
+
+        # Read the page a few times, and only call the press dead when the same
+        # card keeps offering the same button every time: a card that is still
+        # redrawing looks exactly like one that ignored the click, and this step
+        # has already called a working click a failure once.
+        verdict = "same"
+        seen: Sight | None = sight
+        after: Sight | None = sight
+        for attempt in range(VERIFY_TRIES):
+            time.sleep(VERIFY_DELAY)
+            after = _settle(page, seen)
+            if after is None or not after.cards:
+                break
+            verdict = _pressed_card_after(cards, cards[index], after)
+            if verdict != "same":
+                break
+            seen = after
+            if attempt + 1 < VERIFY_TRIES:
+                log.debug("card %d still offers its button; looking again", index + 1)
+
         if after is None:
             return StepResult(
                 True,
@@ -321,12 +441,26 @@ def claim_rewards_step(*, timeout: float | None = None) -> Step:
                 f"clicked {where}; the card list left the screen, so it could not be confirmed",
                 sentence=pressed,
             )
-        still = next((row for row in after.cards if row.top <= action.cy <= row.bottom), None)
-        if still is not None and still.action is not None:
+        if verdict == "same":
+            still = next((row for row in after.cards if _same_card(cards[index], row)), None)
+            offered = (
+                f"{still.action.width}x{still.action.height} " if still and still.action else ""
+            )
             return StepResult(
                 False,
-                f"clicked {where}, but that card still offers a "
-                f"{still.action.width}x{still.action.height} button",
+                f"clicked {where}, but that card still offers a {offered}button",
+            )
+        if verdict == "changed":
+            return StepResult(
+                True,
+                f"clicked {where}; the card redrew afterwards, so the click could not be confirmed",
+                sentence=pressed,
+            )
+        if verdict == "moved":
+            return StepResult(
+                True,
+                f"clicked {where}; the list moved afterwards, so the click could not be confirmed",
+                sentence=pressed,
             )
         return StepResult(
             True,

@@ -153,8 +153,11 @@ def move_to_screen(ctx: Any, sx: int, sy: int) -> bool:
     return True
 
 
-def scroll_at_client(ctx: Any, cx: int, cy: int, notches: int) -> None:
+def scroll_at_client(ctx: Any, cx: int, cy: int, notches: float) -> None:
     """Wheel the content under a client point: positive scrolls up, negative down.
+
+    ``notches`` may be a fraction, which a browser honours — the way to move a
+    page by less than a whole notch is to ask for less than one.
 
     The wheel goes to whatever is under the pointer, and a web view scrolls only
     while the pointer is over its content, so the pointer is placed first. Unlike
