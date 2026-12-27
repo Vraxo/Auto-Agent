@@ -44,7 +44,7 @@ class FakeDesktop:
     clicks: list[tuple[int, int]] = field(default_factory=list)
     moves: list[tuple[int, int]] = field(default_factory=list)
     #: Wheel notches, positive up and negative down, in the order they were sent.
-    wheels: list[int] = field(default_factory=list)
+    wheels: list[float] = field(default_factory=list)
     keys: list[tuple[int, int]] = field(default_factory=list)
     #: Called after every left-click, e.g. to advance a frame sequence.
     on_click: Any = None
@@ -161,7 +161,7 @@ def install() -> FakeDesktop:
 
     def mouse_event(event: int, dx: int, dy: int, data: int, extra: int) -> None:
         if event == win32con.MOUSEEVENTF_WHEEL:
-            desktop.wheels.append(int(data) // 120)
+            desktop.wheels.append(data / 120)  # deltas may be a fraction
             return
         if event == win32con.MOUSEEVENTF_LEFTUP:
             desktop.clicks.append(desktop.cursor)

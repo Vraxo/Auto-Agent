@@ -58,11 +58,18 @@ def click_here() -> None:
 WHEEL_DELTA = 120
 
 
-def scroll(notches: int) -> None:
-    """Turn the wheel at the cursor; positive scrolls up, negative down."""
-    if not notches:
+def scroll(notches: float) -> None:
+    """Turn the wheel at the cursor; positive scrolls up, negative down.
+
+    ``notches`` may be a fraction: a browser scales the distance it scrolls by the
+    wheel delta it receives, so a third of a notch moves the content a third as
+    far. Everything here reads that delta back as ``data / WHEEL_DELTA``, so a
+    fraction survives tests and the round trip alike.
+    """
+    delta = round(notches * WHEEL_DELTA)
+    if not delta:
         return
-    win32api.mouse_event(win32con.MOUSEEVENTF_WHEEL, 0, 0, int(notches) * WHEEL_DELTA, 0)
+    win32api.mouse_event(win32con.MOUSEEVENTF_WHEEL, 0, 0, delta, 0)
 
 
 def smooth_click_at(x: int, y: int, duration: float = 0.0) -> None:

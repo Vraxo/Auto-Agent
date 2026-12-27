@@ -35,6 +35,24 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Fixed
 
+* **The reward hunt scrolled past the page's first card, so the run claimed the
+  second.** The list was approached two whole wheel notches at a time with no wait for
+  the page to stop, which is enough travel to carry card 1 out of the frame and leave
+  card 2 exactly where it had been — a frame indistinguishable from a list that starts
+  at card 2, so the step pressed the card that had moved into the spot. The hunt now
+  turns the wheel a quarter notch at a time and waits for the page to stop between
+  looks (a browser scales its scrolling by the wheel delta, so a quarter notch is a
+  fraction of a card: a card can enter the frame between two looks but not cross it
+  unseen), and a click that lands is read a second and a third time before it is called
+  dead.
+* **A claim that redrew its card was reported as a failed click.** The check after the
+  press asked "does a button still sit where I clicked?", which a reflowed list answers
+  with somebody else's button — the live run pressed the daily card and was told
+  `still offers a 140x40 button` because the card below had slid into its place. The
+  check now looks for the pressed card itself (same band on the page, same button), and
+  when the page has moved under the click it says what it can see — the card redrew, or
+  the list moved, so the click could not be confirmed — instead of calling a working
+  click skipped.
 * **The reward page opening in its own window left the run clicking at a chat.** Telegram
   gives a bot's mini-app a window of its own; the page is in that window, the chat stays
   in the one it was opened from. The step only ever knew about the chat window, and
@@ -50,6 +68,11 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Changed
 
+* **The wheel takes a fraction of a notch.** `mouse.scroll` and
+  `scroll_at_client` used to take whole notches; they now take a float and send
+  `round(notches * WHEEL_DELTA)`, because a browser scrolls by the delta it is handed
+  and that is the only way to move a page by less than a notch. Whole notches send
+  exactly what they always did.
 * **The run log is a normal application log.** Every line is
   `15:30:38.172 INFO Step 1/5 unlock: ok in 0.73s - already unlocked` on the console:
   local time with milliseconds, the level, then one plain sentence — no columns, no

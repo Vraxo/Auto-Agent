@@ -63,9 +63,47 @@ def _page_that_answers_scrolling(state, *, claimable=(3,), cards=4):
     return look
 
 
+#: Pixels the travelling page moves per whole wheel notch: more than half a card,
+#: so a look taken two notches on has carried the page's first card out of frame.
+#: It is the shape of the real bug — the run scrolled a little too far, card 2
+#: landed where card 1 had been, and the step pressed the card that had moved
+#: into the spot instead of the one that had been pushed out of it.
+PIXELS_PER_NOTCH = 60
+
+
+def _page_that_travels(
+    state, *, claimable=(0,), cards=4, pixels=PIXELS_PER_NOTCH, whole_notches_only=False
+):
+    """A page that scrolls like a web view: nothing rendered until the wheel moves.
+
+    The travel is kept in pixels and clamped at the top of the page, so wheeling
+    up past the start leaves the page where it is — the way a real list behaves.
+    Each look adds whatever the wheel has turned since the last one, which is what
+    makes a look taken two notches on land two notches down.
+
+    ``whole_notches_only`` models the web views that round a fraction of a notch
+    away instead of scrolling by it.
+    """
+    travel = {"pixels": 0.0, "seen": 0}
+
+    def look():
+        fresh = state.wheels[travel["seen"] :]
+        travel["seen"] = len(state.wheels)
+        if whole_notches_only:
+            fresh = [notch for notch in fresh if abs(notch) >= 1]
+        travel["pixels"] = max(0.0, travel["pixels"] - sum(fresh) * pixels)
+        offset = round(travel["pixels"])
+        if not offset:
+            return fake_page.loading_frame()
+        left = () if state.clicks else claimable
+        return fake_page.page_frame(cards=cards, claimable=left, offset=offset)
+
+    return look
+
+
 def _settle(monkeypatch) -> None:
     """Drop the waits: the fakes answer instantly, so sleeping proves nothing."""
-    monkeypatch.setattr(reward_steps, "SCROLL_SETTLE", 0.0)
+    monkeypatch.setattr(reward_steps, "SETTLE_STEP", 0.0)
     monkeypatch.setattr(reward_steps, "VERIFY_DELAY", 0.0)
     configure(reward_timeout=1.0)
 
@@ -86,6 +124,46 @@ def test_it_scrolls_then_claims_the_daily_reward(desktop, monkeypatch) -> None:
     assert "the 75x40 button on card 1" in result.detail
     assert state.wheels[0] > 0  # it starts by going back to the top
     assert any(notches < 0 for notches in state.wheels)
+
+
+def test_a_page_that_travels_a_card_is_not_scrolled_past_its_first(desktop, monkeypatch) -> None:
+    """The wheel moves the page; the page's first card must never be left behind.
+
+    The fake moves the list ``PIXELS_PER_NOTCH`` per notch, so two notches for one
+    look puts card 2 exactly where card 1 stood and the frame then looks like a
+    list that simply starts at card 2. The step must still press card 1 — the one
+    whose button is the page's first, drawn 75 wide.
+    """
+    state = desktop
+    _settle(monkeypatch)
+    _show(monkeypatch, _page_that_travels(state))
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Claimed the daily reward"
+    assert "the 75x40 button on card 1" in result.detail
+    # And the reason it cannot happen: every downward step asks the wheel for less
+    # than a whole notch, so the page moves less than a card between two looks.
+    steps = [notch for notch in state.wheels if notch < 0]
+    assert steps and all(-1 < notch < 0 for notch in steps)
+
+
+def test_a_page_that_ignores_a_fraction_of_a_notch_is_still_scrolled(desktop, monkeypatch) -> None:
+    """Some web views round a small wheel delta away; the step must ask for more.
+
+    A smaller step is what keeps the first card from being skipped, so the fallback
+    is a bigger one only after the wheel has provably moved nothing.
+    """
+    state = desktop
+    _settle(monkeypatch)
+    _show(monkeypatch, _page_that_travels(state, pixels=20, whole_notches_only=True))
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Claimed the daily reward"
+    assert any(abs(notch) >= 1 for notch in state.wheels), "it never asked for a whole notch"
 
 
 def test_the_click_lands_on_the_button(desktop, monkeypatch) -> None:
@@ -164,6 +242,66 @@ def test_a_click_that_does_not_take_is_a_failure(desktop, monkeypatch) -> None:
 
     assert not result.ok
     assert "still offers a 75x40 button" in result.detail
+    assert len(state.clicks) == 1
+
+
+def test_a_claim_that_redraws_the_card_is_not_a_failed_click(desktop, monkeypatch) -> None:
+    """A card that comes back different is a click that did something.
+
+    This is the shape of the real report: card 1's button was pressed, the page
+    redrew that card with a differently sized button, and the old check — "a
+    button is still there, so the press did nothing" — called a working click a
+    skipped one.
+    """
+    state = desktop
+    _settle(monkeypatch)
+    _show(
+        monkeypatch,
+        lambda: (
+            fake_page.page_frame(
+                cards=3,
+                # The cards below slid up into the claimed card's slot, each with its
+                # own button: none of them is the card that was pressed.
+                first=1,
+                claimable=(1, 2),
+            )
+            if state.clicks
+            else fake_page.page_frame(claimable=(0,))
+        ),
+    )
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert "the card redrew afterwards" in result.detail
+    assert result.sentence == "Clicked the daily reward's button"
+
+
+def test_a_claim_that_shifts_the_list_is_not_a_failed_click(desktop, monkeypatch) -> None:
+    """The list moving under the click is not evidence that the click missed."""
+    state = desktop
+    _settle(monkeypatch)
+    _show(
+        monkeypatch,
+        lambda: (
+            fake_page.page_frame(
+                # The claimed card is gone, a card the run has never seen took its
+                # place, and the list scrolled as it settled: as many buttons as
+                # before, and none of them sitting where the pressed one was.
+                cards=4,
+                first=1,
+                claimable=(1,),
+                offset=40,
+            )
+            if state.clicks
+            else fake_page.page_frame(claimable=(0,))
+        ),
+    )
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert "the list moved afterwards" in result.detail
     assert len(state.clicks) == 1
 
 

@@ -3,7 +3,15 @@
 from __future__ import annotations
 
 import numpy as np
-from fake_page import CARD_INSET, CARD_PITCH, CARD_TOP, loading_frame, page_frame
+from fake_page import (
+    BUTTON_STEP,
+    BUTTON_WIDTH,
+    CARD_INSET,
+    CARD_PITCH,
+    CARD_TOP,
+    loading_frame,
+    page_frame,
+)
 
 from tg_launcher.rewards.page import CardStyle, find_cards, local_background
 
@@ -24,7 +32,9 @@ def test_only_the_card_with_a_button_offers_one() -> None:
     assert [card.claimed for card in cards] == [True, True, True, False]
     button = cards[3].action
     assert button is not None
-    assert (button.width, button.height) == (75, 40)
+    # Each card draws its button a little wider than the one above it, so the
+    # width is also which card this is.
+    assert (button.width, button.height) == (BUTTON_WIDTH + 3 * BUTTON_STEP, 40)
     assert button.fill > 0.9
 
 
