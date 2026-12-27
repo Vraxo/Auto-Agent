@@ -108,6 +108,14 @@ def _env_chat(env: Mapping[str, str]) -> str | None:
     return name or None
 
 
+def _env_rewards_chat(env: Mapping[str, str]) -> str | None:
+    """``TG_REWARDS_CHAT`` unset → the reward bot; set but empty → never collect."""
+    raw = env.get("TG_REWARDS_CHAT")
+    if raw is None:
+        return DEFAULT_CHAT
+    return raw.strip() or None
+
+
 def _env_text(env: Mapping[str, str], key: str, default: str | None) -> str | None:
     raw = env.get(key)
     if raw is None or not raw.strip():
@@ -171,6 +179,9 @@ class Settings:
     chat_click: str = "open"
     #: Seconds to wait for the chat to show up in the list.
     chat_timeout: float = 6.0
+    #: The bot whose page hands out the rewards, by chat title. The run collects
+    #: only when it opens this chat; ``None`` keeps the run to opening the chat.
+    rewards_chat: str | None = DEFAULT_CHAT
     #: Seconds a bot page gets to show the rewards it is scrolled to.
     reward_timeout: float = 20.0
 
@@ -206,6 +217,7 @@ class Settings:
             chat_button=_env_text(env, "TG_CHAT_BUTTON", "open") or "open",
             chat_click=_env_choice(env, "TG_CHAT_CLICK", "open", ("open", "row")),
             chat_timeout=_env_float(env, "TG_CHAT_TIMEOUT", 6.0, minimum=0.1, maximum=120.0),
+            rewards_chat=_env_rewards_chat(env),
             reward_timeout=_env_float(env, "TG_REWARD_TIMEOUT", 20.0, minimum=0.1, maximum=300.0),
             click_duration=_env_float(env, "TG_CLICK_DURATION", 0.0, minimum=0.0, maximum=5.0),
             click_settle=_env_float(env, "TG_CLICK_SETTLE", 0.0, minimum=0.0, maximum=5.0),
@@ -228,6 +240,10 @@ class Settings:
         """
         return replace(self, chat=name)
 
+    def with_rewards_chat(self, name: str | None) -> Settings:
+        """Collect from ``name``'s page, or from no page at all for ``None``."""
+        return replace(self, rewards_chat=name)
+
 
 _settings: Settings = Settings.from_env()
 
@@ -247,6 +263,11 @@ def set_settings(settings: Settings) -> Settings:
 def configure(**overrides: Any) -> Settings:
     """Apply overrides on top of the environment-derived settings."""
     return set_settings(get_settings().with_overrides(**overrides))
+
+
+def configure_rewards_chat(name: str | None) -> Settings:
+    """Collect from ``name``'s page, or stop collecting for ``None``."""
+    return set_settings(get_settings().with_rewards_chat(name))
 
 
 def configure_chat(name: str | None) -> Settings:

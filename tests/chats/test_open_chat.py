@@ -452,15 +452,39 @@ def test_helpers_do_not_crash_without_a_tree(desktop) -> None:
 # --- recipe wiring --------------------------------------------------------
 
 
-def test_recipe_ends_with_the_chat_step_by_default(desktop) -> None:
-    """Opening this chat *is* the workflow, so it needs no flag."""
+def test_recipe_ends_with_the_collection_by_default(desktop) -> None:
+    """Opening this chat and collecting its reward *is* the workflow, flag-free."""
     from tg_launcher.telegram.recipe import build_workflow
 
     names = [step.name for step in build_workflow().steps]
 
-    assert len(names) == 5
     assert names[:4] == ["unlock", "menu", "chevron", "first_account"]
+    assert names[-2:] == ['open_chat "Baraye Azadi App"', "claim_rewards"]
+
+
+def test_rewards_can_be_switched_off(desktop) -> None:
+    """The escape hatch for a page that misbehaves: open the chat, collect nothing."""
+    from tg_launcher.core.config import configure_rewards_chat
+    from tg_launcher.telegram.recipe import build_workflow
+
+    configure_rewards_chat(None)
+
+    names = [step.name for step in build_workflow().steps]
+
     assert names[-1] == 'open_chat "Baraye Azadi App"'
+    assert "claim_rewards" not in names
+
+
+def test_another_chat_stops_before_collecting(desktop) -> None:
+    """A conversation is not a reward page, so the run does not pretend to read one."""
+    from tg_launcher.telegram.recipe import build_workflow
+
+    configure_chat("PishikVPN Bot")
+
+    names = [step.name for step in build_workflow().steps]
+
+    assert names[-1] == 'open_chat "PishikVPN Bot"'
+    assert "claim_rewards" not in names
 
 
 def test_no_chat_stops_at_the_accounts(desktop) -> None:

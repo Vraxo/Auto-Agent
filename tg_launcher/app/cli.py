@@ -12,7 +12,7 @@ from typing import Any
 
 from tg_launcher import __version__
 from tg_launcher.app import recipes
-from tg_launcher.core.config import configure, configure_chat, get_settings
+from tg_launcher.core.config import configure, configure_chat, configure_rewards_chat
 
 log = logging.getLogger("tg_launcher")
 
@@ -209,6 +209,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="stop after the account picker instead of opening the chat",
     )
     parser.add_argument(
+        "--no-rewards",
+        action="store_true",
+        help="open the bot's chat but collect nothing from its page",
+    )
+    parser.add_argument(
         "--chat-click",
         choices=("open", "row"),
         help='click the row\'s "Open" button (default) or the row itself',
@@ -353,6 +358,7 @@ def _apply_overrides(args: argparse.Namespace) -> None:
             clear_chat = True
     if args.no_chat:
         clear_chat = True
+    clear_rewards = bool(args.no_rewards)
     if args.chat_click is not None:
         overrides["chat_click"] = args.chat_click
     if args.chat_button is not None:
@@ -379,6 +385,8 @@ def _apply_overrides(args: argparse.Namespace) -> None:
     configure(**overrides)
     if clear_chat:
         configure_chat(None)
+    if clear_rewards:
+        configure_rewards_chat(None)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -395,15 +403,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _print_apps()
     if args.list_steps:
         return _print_steps(args.app)
-
-    # A missing flag is a usage mistake on any platform, so it is reported before
-    # the platform gate turns the run into "this is not Windows".
-    if args.app == "rewards" and not get_settings().chat:
-        log.error(
-            "the rewards workflow opens a chat before it can collect anything: "
-            "pass --chat NAME (or set TG_CHAT)"
-        )
-        return EXIT_USAGE
 
     if sys.platform != "win32":
         log.error(

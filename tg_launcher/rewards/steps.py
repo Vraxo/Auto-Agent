@@ -62,6 +62,13 @@ class Sight:
         return first.top >= 0 and first.bottom < self.height
 
 
+def is_rewards_chat(chat: str | None, rewards_chat: str | None) -> bool:
+    """Whether the chat a run opened is the bot whose page hands out the rewards."""
+    if not chat or not rewards_chat:
+        return False
+    return chat.strip().casefold() == rewards_chat.strip().casefold()
+
+
 def _look(ctx: Context) -> Sight | None:
     """Read the page's pixels and find its cards; ``None`` when it cannot be read."""
     try:
@@ -224,7 +231,10 @@ def claim_rewards_step(*, timeout: float | None = None) -> Step:
             sentence=claimed,
         )
 
-    return Step("claim_rewards", run)
+    # Optional on purpose: reaching the chat is the rest of the run's work, and a
+    # page that is slow or laid out differently should report itself as skipped
+    # rather than undo a run that opened the bot.
+    return Step("claim_rewards", run, required=False)
 
 
-__all__ = ["Sight", "claim_rewards_step"]
+__all__ = ["Sight", "claim_rewards_step", "is_rewards_chat"]

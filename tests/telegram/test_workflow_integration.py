@@ -231,7 +231,7 @@ def test_full_telegram_recipe_includes_unlock(desktop, automation, monkeypatch) 
     """The shipped recipe: unlock with the PIN, walk to the account, open the chat."""
     from tg_launcher.core.config import DEFAULT_PASSCODE
 
-    configure(step_timeout=2.5, launch_timeout=1.0, poll_interval=0.01)
+    configure(step_timeout=2.5, launch_timeout=1.0, poll_interval=0.01, reward_timeout=0.3)
     automation.root = chat_tree()
 
     workflow_module = importlib.import_module("tg_launcher.launch.workflow")
@@ -262,10 +262,20 @@ def test_full_telegram_recipe_includes_unlock(desktop, automation, monkeypatch) 
         "chevron",
         "first_account",
         'open_chat "Baraye Azadi App"',
+        "claim_rewards",
     ]
+    # The chat list is not a reward page, so collecting reports itself as skipped
+    # and the run it belongs to still stands: the walk to the chat is not undone by
+    # a page that never rendered cards.
+    assert report.outcomes[-1].status == "skipped"
+    assert report.ok, report.summary()
 
-    # Clicks jump instead of gliding: one cursor position per click, no animation.
-    assert len(desktop.moves) == len(desktop.clicks) == 4
+    # Clicks jump instead of gliding: every click's position was placed in a single
+    # move, with no interpolated steps in between. The wheel places the cursor too
+    # once the page is scrolled, so moves can outnumber clicks.
+    assert len(desktop.clicks) == 4
+    for point in desktop.clicks:
+        assert point in desktop.moves
 
     # The last click is the pill inside the chat row, not the row.
     origin_x, origin_y = desktop.origin

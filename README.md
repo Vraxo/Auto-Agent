@@ -42,7 +42,7 @@ setx TG_PASSCODE 1234        # takes effect in new shells
 ## Usage
 
 ```powershell
-python -m tg_launcher                 # unlock, pick the account, open the chat
+python -m tg_launcher                 # unlock, pick the account, open the chat, collect
 python automate.py                    # identical, for existing shortcuts
 tg-launcher --dry-run                 # report what would be clicked, click nothing
 tg-launcher --doctor                  # environment diagnostics
@@ -52,7 +52,6 @@ tg-launcher --chat "Another Chat"      # open a different chat instead
 tg-launcher --no-chat                  # stop after the account picker
 tg-launcher --list-chats                  # what the chat locator can see right now
 tg-launcher -v --debug                # verbose logs + screenshots of failed matches
-tg-launcher --app rewards             # open the bot's page and collect its reward
 ```
 
 | Option | Meaning |
@@ -71,6 +70,7 @@ tg-launcher --app rewards             # open the bot's page and collect its rewa
 | `--chat-click open\|row` | click the row's `Open` button (default) or the row itself |
 | `--chat-button LABEL` | label of the button inside the row (default `open`) |
 | `--chat-timeout SECONDS` | how long to wait for the chat to appear (default `6`) |
+| `--no-rewards` | open the bot's chat but collect nothing from its page |
 | `--reward-timeout SECONDS` | how long a bot page gets to show the rewards it is scrolled to (default `20`) |
 | `--list-chats` | print the chat titles the locator sees, click nothing |
 | `--click-duration SECONDS` | glide the cursor for this long before each click (default `0`: a jump) |
@@ -99,6 +99,7 @@ Everything is environment-driven, so nothing has to be edited in source:
 | `TG_CHAT_CLICK` | `open` | `open` presses the row's button, `row` clicks the row |
 | `TG_CHAT_BUTTON` | `open` | label of that button |
 | `TG_CHAT_TIMEOUT` | `6` | seconds to wait for the chat to show up |
+| `TG_REWARDS_CHAT` | `Baraye Azadi App` | the bot whose page the run collects from (empty: never collect) |
 | `TG_REWARD_TIMEOUT` | `20` | seconds a bot page gets to show the rewards it is scrolled to |
 | `TG_CLICK_DURATION` | `0` | cursor glide per click in seconds; `0` jumps straight there |
 | `TG_CLICK_SETTLE` | `0` | pause after each click in seconds |
@@ -199,12 +200,12 @@ nothing has to be picked out of a layer shared with everything else.
 | `unlock/` | the generic passcode-screen unlock: `unlock` (logic, OS-free) and `lockscreen` (the Windows `UnlockIO`) |
 | `chats/` | open a chat by title: `chats` (title matching over UIA snapshots) and `steps` (the step that presses its button) |
 | `launch/` | bring an app to the foreground and act on it: `workflow` plus the composable `actions` |
-| `rewards/` | collect what a bot hands out: `page` (the page's vision model) and `steps` (scroll to the list, press the button, check it took) |
+| `rewards/` | collect what a bot hands out: `page` (the page's vision model) and `steps` (scroll to the list, press the button, check it took, and whether a run opened the right chat) |
 | `telegram/` | the Telegram recipe: `recipe` (the recipe itself), `steps` (regions/targets), `unlock` (the passcode screen) and `assets/` (the two templates) |
 | `app/` | the entry point: `cli`, `doctor` and the `recipes` registry |
 
-Dependencies only point one way — `core` ← `desktop` ← `unlock`/`chats` ← `launch` ←
-`telegram` ← `rewards` ← `app` — so a feature can be read on its own. Windows-only imports are
+Dependencies only point one way — `core` ← `desktop` ← `unlock`/`chats`/`rewards` ←
+`launch` ← `telegram` ← `app` — so a feature can be read on its own. Windows-only imports are
 lazy or confined to `desktop/`, `unlock/lockscreen` and `telegram/recipe`, which is
 why the whole orchestration can be exercised on Linux (see *Testing*).
 
@@ -283,14 +284,24 @@ With `--no-chat` the run stops after `first_account`; `-v` adds the note `no cha
 requested: stopping after the account picker`, so a shortened run is never mistaken
 for a chat that failed to open.
 
-### Collecting a bot's reward
+### Collecting the bot's reward
 
-`--app rewards` is the same run plus one step: open the bot's page, scroll to the
-rewards, press what is still pressable.
+Collecting is not a mode: it is the end of the run. `python -m tg_launcher` unlocks,
+picks the account, opens the bot's chat and then takes the reward its page is still
+offering — one workflow, one command.
 
 ```powershell
-tg-launcher --app rewards --chat "Baraye Azadi App"
+python -m tg_launcher                       # ... and collect the reward
+python -m tg_launcher --chat "PishikVPN Bot"  # another chat: stops at the chat
+python -m tg_launcher --no-rewards          # open the chat, collect nothing
 ```
+
+Which chat is "the bot" is `TG_REWARDS_CHAT` (default `Baraye Azadi App`). The run
+collects only when it opened *that* chat, because the page it is looking at is a
+conversation otherwise; set the variable to another title to point it elsewhere, or
+to nothing to keep the run to opening the chat. `--chat` with any other name stops
+there too, and `-v` says why. `--no-rewards` is the per-run switch for the same
+thing.
 
 The page inside Telegram is a web view — no accessibility tree to read — so it is
 recognised by its shapes, the way a person recognises it. Two of those shapes carry
@@ -329,8 +340,11 @@ the step is safe to run twice.
 
 What a click did not change is not reported as success: if the card still offers a
 button afterwards, the step fails and says which button it pressed and what it still
-sees. A dry run scrolls — the rewards are below the fold, so it has to — but it
-never clicks, and says which button it would have pressed.
+sees. The step is optional, though: a page that is slow or laid out differently ends
+the run as `Skipped claim_rewards (the page never showed a list of rewards …)` rather
+than undoing a run that already opened the bot. A dry run scrolls — the rewards are
+below the fold, so it has to — but it never clicks, and says which button it would
+have pressed.
 
 ### What a run looks like
 

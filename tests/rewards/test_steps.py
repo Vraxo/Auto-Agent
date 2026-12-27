@@ -208,3 +208,15 @@ def test_a_frame_with_no_size_does_not_crash(desktop, monkeypatch) -> None:
 
     assert not result.ok
     assert "never showed a list of rewards" in result.detail
+
+
+def test_the_reward_bot_is_recognised_by_its_chat() -> None:
+    assert reward_steps.is_rewards_chat("Baraye Azadi App", "Baraye Azadi App")
+    assert reward_steps.is_rewards_chat("  baraye azadi app ", "Baraye Azadi App")
+
+
+def test_another_chat_is_not_the_reward_bot() -> None:
+    assert not reward_steps.is_rewards_chat("PishikVPN Bot", "Baraye Azadi App")
+    assert not reward_steps.is_rewards_chat(None, "Baraye Azadi App")
+    # An empty rewards chat switches collecting off for every run.
+    assert not reward_steps.is_rewards_chat("Baraye Azadi App", None)
