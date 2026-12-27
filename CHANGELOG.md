@@ -33,6 +33,21 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
   model), `core/detectors.components` (now public, shared with the chat pill) and
   `desktop.interaction.scroll_at_client` (the wheel, at a point).
 
+### Fixed
+
+* **The reward page opening in its own window left the run clicking at a chat.** Telegram
+  gives a bot's mini-app a window of its own; the page is in that window, the chat stays
+  in the one it was opened from. The step only ever knew about the chat window, and
+  because the capture is of a *screen region* and every pointer action raises its own
+  window, the page ended up hidden behind the chat and unreadable — the run then scrolled
+  a chat for twenty seconds and gave up. It now finds the app's other windows (same
+  process, actually readable: visible, restored, not cloaked, 160 px or more), tries them
+  roomiest first with a raise before each read, and does the scrolling, the click and the
+  check in whichever window showed the cards; the chat window is the last resort and the
+  old behaviour when no other window exists. A page window that is still opening gets a
+  moment before the chat window is judged, and a failure says how many windows it looked
+  in (`… in 2 windows …`) instead of implying there was one.
+
 ### Changed
 
 * **The run log is a normal application log.** Every line is

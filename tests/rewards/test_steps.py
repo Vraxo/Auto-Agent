@@ -7,6 +7,7 @@ the real page renders nothing until its content is reached.
 
 from __future__ import annotations
 
+import importlib
 import sys
 
 import fake_page
@@ -37,6 +38,13 @@ def _show(monkeypatch, frames) -> None:
     from tg_launcher.desktop import capture
 
     monkeypatch.setattr(capture, "grab_client_rgb", lambda hwnd, **kwargs: frames())
+
+
+def _show_per_window(monkeypatch, frames) -> None:
+    """One frame source per window handle, so a second window can be told apart."""
+    from tg_launcher.desktop import capture
+
+    monkeypatch.setattr(capture, "grab_client_rgb", lambda hwnd, **kwargs: frames(hwnd))
 
 
 def _page_that_answers_scrolling(state, *, claimable=(3,), cards=4):
@@ -220,3 +228,116 @@ def test_another_chat_is_not_the_reward_bot() -> None:
     assert not reward_steps.is_rewards_chat(None, "Baraye Azadi App")
     # An empty rewards chat switches collecting off for every run.
     assert not reward_steps.is_rewards_chat("Baraye Azadi App", None)
+
+
+def test_the_page_in_its_own_window_is_found_and_used(desktop, monkeypatch) -> None:
+    """A bot's mini-app opens in a window of its own; that window is the page.
+
+    The chat window behind it shows a conversation, and — because a capture is of
+    a screen region — a window hidden behind another could not be read at all, so
+    the page's window is raised and everything happens there.
+    """
+    state = desktop
+    _settle(monkeypatch)
+    page = state.add_window("Bot, Baraye Azadi App", origin=(300, 120), client_size=(420, 700))
+    _show_per_window(
+        monkeypatch,
+        lambda hwnd: (
+            fake_page.page_frame(claimable=() if state.clicks else (0,))
+            if hwnd == page
+            else fake_page.page_frame(cards=4, claimable=(), height=780)  # the chat
+        ),
+    )
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Claimed the daily reward"
+    # The page's window is what got raised, read and clicked in.
+    assert state.foreground == page
+    x, y = state.clicks[0]
+    origin_x, origin_y = state.windows[page].origin
+    assert fake_page.CARD_INSET + 8 <= x - origin_x <= fake_page.CARD_INSET + 83
+    assert fake_page.CARD_TOP + 75 <= y - origin_y <= fake_page.CARD_TOP + 115
+
+
+def test_without_a_window_of_its_own_the_chat_window_is_used(desktop, monkeypatch) -> None:
+    state = desktop
+    _settle(monkeypatch)
+    _show(monkeypatch, _page_that_answers_scrolling(state, claimable=(0,)))
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert state.foreground == state.hwnd
+
+
+def test_another_window_that_shows_nothing_falls_through(desktop, monkeypatch) -> None:
+    """A second window is a guess, not an answer: if it shows no cards, look on."""
+    state = desktop
+    _settle(monkeypatch)
+    state.add_window("Telegram Settings", origin=(600, 200), client_size=(500, 400))
+    _show_per_window(
+        monkeypatch,
+        lambda hwnd: (
+            fake_page.loading_frame(height=400, width=500)
+            if hwnd != state.hwnd
+            else (
+                fake_page.page_frame(claimable=() if state.clicks else (0,))
+                if any(steps < 0 for steps in state.wheels)
+                else fake_page.loading_frame()
+            )
+        ),
+    )
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Claimed the daily reward"
+    assert state.foreground == state.hwnd
+
+
+def test_a_page_hidden_in_another_window_is_not_reported_as_missing(desktop, monkeypatch) -> None:
+    """Both windows empty: the failure says how many windows it looked in."""
+    state = desktop
+    _settle(monkeypatch)
+    state.add_window("Bot, Baraye Azadi App")
+    _show_per_window(monkeypatch, lambda hwnd: fake_page.loading_frame())
+
+    result = run()
+
+    assert not result.ok
+    assert "in 2 windows" in result.detail
+
+
+def test_a_page_window_that_opens_late_is_still_used(desktop, monkeypatch) -> None:
+    """The chat is opened first and the page follows: a moment of patience covers it."""
+    state = desktop
+    _settle(monkeypatch)
+    # ``import`` rather than ``from … import``: the fake fixture drops this module
+    # between tests, and only a fresh import is the object the step will look in.
+    windows = importlib.import_module("tg_launcher.desktop.windows")
+
+    real = windows.sibling_windows
+    calls = {"count": 0}
+    opened: list[int] = []
+
+    def late_siblings(hwnd, **kwargs):
+        calls["count"] += 1
+        if not opened and calls["count"] > 1:
+            opened.append(state.add_window("Bot, Baraye Azadi App", origin=(300, 120)))
+        return real(hwnd, **kwargs)
+
+    monkeypatch.setattr(windows, "sibling_windows", late_siblings)
+
+    def frame(hwnd):
+        if opened and hwnd == opened[0]:
+            return fake_page.page_frame(claimable=() if state.clicks else (0,))
+        return fake_page.loading_frame()
+
+    _show_per_window(monkeypatch, frame)
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert opened and state.foreground == opened[0]
