@@ -8,8 +8,13 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Added
 
-* **`--app rewards`: open a bot's page and collect the reward it offers.** The page
-  inside Telegram is a web view, so there is no accessibility tree to read: it is
+* **The run ends by collecting the bot's reward.** Opening the bot's chat is no
+  longer the last thing a run does: once the page is up, the run scrolls to the
+  rewards and takes the one still on offer, in the same single command. Which chat is
+  the bot is `TG_REWARDS_CHAT` (default `Baraye Azadi App`); a run that opened any
+  other chat stops at the chat, and `-v` says why. Setting the variable to nothing,
+  or passing `--no-rewards`, turns collecting off for that run. The page inside Telegram is a web view, so there is
+  no accessibility tree to read: it is
   recognised by its shapes instead. A column of the *same* status tile repeated at an
   even pitch gives the cards' rows and their height — that is how the page's first
   card is known without reading a word of its Persian title — and a solid pill against
@@ -22,9 +27,9 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
   than a claim it cannot back up. When the daily reward is already taken the step says
   so (`the daily reward was already claimed`) and takes the next card that still
   offers something. A dry run scrolls (the rewards are below the fold) but never
-  clicks. Registered as a recipe, so `--app rewards --chat NAME` is the whole command
-  and `--list-steps --app rewards` shows the flow; `--reward-timeout`/`TG_REWARD_TIMEOUT`
-  bounds how long the page gets to render. Reusable pieces: `rewards/page.py` (the page
+  clicks. It is a step of the Telegram workflow, so `--list-steps` shows it and
+  `--dry-run` reports it; `--reward-timeout`/`TG_REWARD_TIMEOUT` bounds how long the
+  page gets to render. Reusable pieces: `rewards/page.py` (the page
   model), `core/detectors.components` (now public, shared with the chat pill) and
   `desktop.interaction.scroll_at_client` (the wheel, at a point).
 

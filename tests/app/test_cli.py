@@ -258,13 +258,33 @@ def test_unknown_chat_click_mode_is_rejected() -> None:
     assert excinfo.value.code == 2
 
 
-def test_the_rewards_flow_needs_a_chat(monkeypatch: pytest.MonkeyPatch) -> None:
-    from tg_launcher.app.cli import EXIT_USAGE
-    from tg_launcher.core.config import reset_settings
+def test_no_rewards_flag_turns_collecting_off() -> None:
+    from tg_launcher.app.cli import _apply_overrides
+    from tg_launcher.core.config import DEFAULT_CHAT, get_settings, reset_settings
 
     reset_settings()
     try:
-        assert main(["--app", "rewards", "--no-chat"]) == EXIT_USAGE
+        _apply_overrides(build_parser().parse_args([]))
+        assert get_settings().rewards_chat == DEFAULT_CHAT
+
+        _apply_overrides(build_parser().parse_args(["--no-rewards"]))
+        assert get_settings().rewards_chat is None
+        assert get_settings().chat == DEFAULT_CHAT  # the chat itself still opens
+    finally:
+        reset_settings()
+
+
+def test_the_rewards_chat_comes_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_launcher.core.config import DEFAULT_CHAT, Settings, reset_settings
+
+    reset_settings()
+    try:
+        assert Settings.from_env().rewards_chat == DEFAULT_CHAT
+        monkeypatch.setenv("TG_REWARDS_CHAT", "Another Bot")
+        assert Settings.from_env().rewards_chat == "Another Bot"
+        # An empty value is the way to keep a run to opening its chat.
+        monkeypatch.setenv("TG_REWARDS_CHAT", "")
+        assert Settings.from_env().rewards_chat is None
     finally:
         reset_settings()
 

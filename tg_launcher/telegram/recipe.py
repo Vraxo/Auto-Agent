@@ -1,7 +1,8 @@
 """The Telegram recipe: launch/focus, then unlock → menu → chevron → account.
 
 With ``--chat``/``TG_CHAT`` one more step follows: find that chat by name and press
-its ``Open`` button.
+its ``Open`` button. When that chat is the reward bot (``TG_REWARDS_CHAT``, the
+default), the run ends by collecting the reward its page is still offering.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from tg_launcher.chats.steps import open_chat_step
 from tg_launcher.core.config import Settings, get_settings
 from tg_launcher.core.runner import RunReport, Step
 from tg_launcher.launch.workflow import AppSpec, Workflow, click
+from tg_launcher.rewards.steps import claim_rewards_step, is_rewards_chat
 from tg_launcher.telegram.steps import CHEVRON_TARGET, MENU_TARGET, account_target
 from tg_launcher.telegram.unlock import UNLOCK_STEP
 
@@ -64,10 +66,30 @@ def chat_steps(settings: Settings) -> list[Step]:
     ]
 
 
+def reward_steps(settings: Settings) -> list[Step]:
+    """The step that collects the page's reward, when the run opened the bot.
+
+    Collecting is what the run is for, so it is part of this workflow and not a
+    separate one: open Telegram, reach the bot, take what it hands out. A run
+    pointed at some other chat stops at the chat, because the page it would then
+    be looking at is a conversation and not a list of rewards.
+    """
+    if not settings.chat:
+        return []
+    if not is_rewards_chat(settings.chat, settings.rewards_chat):
+        log.debug(
+            'chat "%s" is not the reward bot ("%s"): stopping after the chat',
+            settings.chat,
+            settings.rewards_chat,
+        )
+        return []
+    return [claim_rewards_step()]
+
+
 def build_workflow() -> Workflow:
     """A fresh workflow for one run (so steps cannot leak state between runs)."""
     settings = get_settings()
-    steps = [*sign_in_steps(settings), *chat_steps(settings)]
+    steps = [*sign_in_steps(settings), *chat_steps(settings), *reward_steps(settings)]
     return Workflow(app=TELEGRAM, steps=steps)
 
 
