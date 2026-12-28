@@ -11,6 +11,7 @@ import importlib
 import sys
 
 import fake_page
+import fake_uiautomation
 import fake_win32
 import numpy as np
 import pytest
@@ -101,6 +102,69 @@ def _page_that_travels(
     return look
 
 
+@pytest.fixture
+def fake_tree():
+    """Install the fake ``uiautomation`` module, so a window can describe itself."""
+    automation = fake_uiautomation.install()
+    yield automation
+    fake_uiautomation.uninstall()
+
+
+def _described_page(*, rows=3, daily_button=True, name="Bot, Baraye Azadi App"):
+    """A page window that publishes its reward list, the way a real app can.
+
+    Each row is a list item with a title, a subdued line and — while it still has
+    something to claim — a "Claim" button. Screen coordinates, as UI Automation
+    reports them; the fake window sits at (100, 50).
+    """
+
+    def build(with_button: bool) -> fake_uiautomation.FakeControl:
+        cards = []
+        for index in range(rows):
+            top = 60 + index * 130
+            children = [
+                fake_uiautomation.control(
+                    f"Reward {index + 1}",
+                    kind="TextControl",
+                    bounds=fake_uiautomation.rect(120, top + 6, 200, 30),
+                ),
+                fake_uiautomation.control(
+                    "Claim" if index else "Daily",
+                    kind="TextControl",
+                    bounds=fake_uiautomation.rect(120, top + 40, 120, 24),
+                ),
+            ]
+            if index == 0 and with_button and daily_button:
+                children.append(
+                    fake_uiautomation.control(
+                        "Claim",
+                        kind="ButtonControl",
+                        bounds=fake_uiautomation.rect(126, top + 76, 96, 40),
+                    )
+                )
+            cards.append(
+                fake_uiautomation.control(
+                    f"Reward {index + 1}",
+                    kind="ListItemControl",
+                    bounds=fake_uiautomation.rect(116, top, 444, 124),
+                    children=children,
+                )
+            )
+        return fake_uiautomation.window(
+            children=[
+                fake_uiautomation.control(
+                    "Rewards",
+                    kind="ListControl",
+                    bounds=fake_uiautomation.rect(116, 56, 444, 520),
+                    children=cards,
+                )
+            ],
+            name=name,
+        )
+
+    return build
+
+
 def _settle(monkeypatch) -> None:
     """Drop the waits: the fakes answer instantly, so sleeping proves nothing."""
     monkeypatch.setattr(reward_steps, "SETTLE_STEP", 0.0)
@@ -164,6 +228,83 @@ def test_a_page_that_ignores_a_fraction_of_a_notch_is_still_scrolled(desktop, mo
     assert result.ok, result.detail
     assert result.sentence == "Claimed the daily reward"
     assert any(abs(notch) >= 1 for notch in state.wheels), "it never asked for a whole notch"
+
+
+def test_a_page_that_describes_itself_is_claimed_without_scrolling(
+    desktop, monkeypatch, fake_tree
+) -> None:
+    """An app that names its rows and their buttons needs no pixels and no scroll.
+
+    The frame source here shows nothing at all: if the step were reading pixels it
+    could not possibly claim anything.
+    """
+    state = desktop
+    _settle(monkeypatch)
+    _show(monkeypatch, lambda: fake_page.loading_frame())
+    page = _described_page()
+    fake_tree.root = page(with_button=True)
+    state.on_click = lambda _count: setattr(fake_tree, "root", page(with_button=False))
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Claimed the daily reward"
+    # The button's own rectangle, as the page published it (screen → client).
+    assert "the 96x40 button on card 1 at client (74, 106)" in result.detail
+    assert "the page no longer offers a button on that card" in result.detail
+    assert state.wheels == []  # nothing had to be scrolled
+    assert len(state.clicks) == 1
+
+
+def test_a_page_that_describes_a_button_that_does_not_take_is_a_failure(
+    desktop, monkeypatch, fake_tree
+) -> None:
+    """The tree says the row kept its button, so the press did nothing."""
+    _settle(monkeypatch)
+    _show(monkeypatch, lambda: fake_page.loading_frame())
+    fake_tree.root = _described_page()(with_button=True)
+
+    result = run()
+
+    assert not result.ok
+    assert "still offers a 96x40 button" in result.detail
+
+
+def test_a_tree_that_is_not_a_list_of_rewards_is_ignored(desktop, monkeypatch, fake_tree) -> None:
+    """Two rows are not a reward list: the page is read from its pixels instead."""
+    state = desktop
+    _settle(monkeypatch)
+    fake_tree.root = _described_page(rows=2)(with_button=True)
+    _show(monkeypatch, _page_that_answers_scrolling(state, claimable=(0,)))
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Claimed the daily reward"
+    assert state.wheels  # the pixels had to be scrolled to
+
+
+def test_the_page_is_watched_while_it_is_scrolled(desktop, monkeypatch) -> None:
+    """The hunt settles on frames, not on sleeps: a stream is what it looks through."""
+    state = desktop
+    _settle(monkeypatch)
+    _show(monkeypatch, _page_that_answers_scrolling(state, claimable=(0,)))
+    made = []
+    real = reward_steps.FrameStream
+
+    class Recorded(real):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            made.append(self)
+
+    monkeypatch.setattr(reward_steps, "FrameStream", Recorded)
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert made, "the page was never watched"
+    # Every frame it saw was a frame it asked for, and it kept more than one.
+    assert made[0].grabs > 1
 
 
 def test_the_click_lands_on_the_button(desktop, monkeypatch) -> None:

@@ -24,6 +24,8 @@ import numpy as np
 from tg_launcher.core.config import get_settings
 from tg_launcher.core.runner import Context, Step, StepResult
 from tg_launcher.desktop.interaction import click_at_client, scroll_at_client
+from tg_launcher.desktop.stream import FrameStream, moved
+from tg_launcher.rewards import tree
 from tg_launcher.rewards.page import CardRow, find_cards
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -51,8 +53,6 @@ REWIND_CHUNKS = 8
 SETTLE_STEP = 0.06
 #: How long a scroll gets to stop moving before it is read as finished.
 SETTLE_LIMIT = 0.9
-#: Mean pixel change that counts as "the page moved" rather than flickered.
-MOVE_THRESHOLD = 2.0
 #: Pixels a card may wander and still be read as the same card in the same place.
 CARD_TOLERANCE = 6
 #: Seconds to wait after a click before looking again.
@@ -96,22 +96,6 @@ class Sight:
         return self.cards[0].bottom < self.height
 
 
-def _page_moved(before: np.ndarray, after: np.ndarray) -> bool:
-    """Whether two frames show a page that moved, rather than one that flickered.
-
-    A wheel turns into an animated scroll in a web view: reading the frame too
-    early measures a page that is still travelling, and the next notch adds to
-    that travel. Two frames that differ across most of their pixels have moved;
-    a spinner or a blinking cursor does not come close.
-    """
-    if before.shape != after.shape:
-        return True
-    if not before.size:  # nothing to compare: a window that showed no frame
-        return False
-    delta = np.abs(before.astype(np.int16) - after.astype(np.int16))
-    return float(delta.mean()) > MOVE_THRESHOLD
-
-
 def is_rewards_chat(chat: str | None, rewards_chat: str | None) -> bool:
     """Whether the chat a run opened is the bot whose page hands out the rewards."""
     if not chat or not rewards_chat:
@@ -133,14 +117,35 @@ def _look(ctx: Context) -> Sight | None:
     return Sight(cards=find_cards(frame), frame=frame)
 
 
-def _settle(page: Context, previous: Sight | None) -> Sight | None:
-    """Keep looking until the page stops moving, so its travel is not a jump."""
+def _settle(
+    page: Context,
+    previous: Sight | None,
+    stream: FrameStream | None = None,
+    since: float | None = None,
+) -> Sight | None:
+    """Keep looking until the page stops moving, so its travel is not a jump.
+
+    With a stream the page is already being watched: "it stopped" is the newest
+    frame that agrees with the one before it, which costs one analysis instead of
+    a sleep and a guess at how long an animation takes. Without one it falls back
+    to grabbing until two looks match.
+    """
+    if stream is not None:
+        if previous is None:
+            newest = stream.latest()
+            seen = newest.image if newest is not None else None
+        else:
+            still = stream.wait_until_still(previous.frame, since=since, limit=SETTLE_LIMIT)
+            seen = still.image if still is not None else None
+        if seen is not None:
+            return Sight(cards=find_cards(seen), frame=seen)
+
     sight = _look(page)
     deadline = time.monotonic() + SETTLE_LIMIT
     while (
         sight is not None
         and previous is not None
-        and _page_moved(previous.frame, sight.frame)
+        and moved(previous.frame, sight.frame)
         and time.monotonic() < deadline
     ):
         time.sleep(SETTLE_STEP)
@@ -217,13 +222,15 @@ def _page_windows(ctx: Context) -> list[WindowInfo]:
     return [*others, WindowInfo(ctx.hwnd, "", 0, 0)]
 
 
-def _scroll_to_rewards(ctx: Context, timeout: float) -> tuple[Sight | None, int, int]:
+def _scroll_to_rewards(
+    ctx: Context, timeout: float, stream: FrameStream | None = None
+) -> tuple[Sight | None, int, int]:
     """Scroll the page until its first card is on screen.
 
     Returns the sight, the number of scrolls it took and the most cards seen at
     once, so a failure can say what the page actually looked like.
     """
-    sight = _look(ctx)
+    sight = _settle(ctx, None, stream)
     if sight is None:
         return None, 0, 0
 
@@ -233,12 +240,12 @@ def _scroll_to_rewards(ctx: Context, timeout: float) -> tuple[Sight | None, int,
     # top look the same, and both mean "nothing more to gain here".
     for _ in range(REWIND_CHUNKS):
         scroll_at_client(ctx, point[0], point[1], REWIND_NOTCHES)
-        moved = _settle(ctx, sight)
-        if moved is None or not _page_moved(sight.frame, moved.frame):
-            sight = moved or sight
+        after = _settle(ctx, sight, stream, since=time.monotonic())
+        if after is None or not moved(sight.frame, after.frame):
+            sight = after or sight
             break
-        sight = moved
-        point = _wheel_point(moved)
+        sight = after
+        point = _wheel_point(after)
 
     # Then down a fraction of a notch at a time, waiting for the page to stop
     # between looks: a quarter notch moves a fraction of a card, so the first look
@@ -263,14 +270,14 @@ def _scroll_to_rewards(ctx: Context, timeout: float) -> tuple[Sight | None, int,
             return None, scrolls, most_seen
         scroll_at_client(ctx, point[0], point[1], -step)
         scrolls += 1
-        moved = _settle(ctx, sight)
-        if sight is not None and moved is not None and not _page_moved(sight.frame, moved.frame):
+        after = _settle(ctx, sight, stream, since=time.monotonic())
+        if sight is not None and after is not None and not moved(sight.frame, after.frame):
             # The wheel turned and the page did not: some web views round a
             # fraction of a notch away instead of scrolling by it. Ask for more —
             # a bigger step is a risk, a page that never moves is a certainty.
             step = min(step * 2, MAX_SCROLL_NOTCHES)
             log.debug("the page did not move; turning the wheel %g notches at a time", step)
-        sight = moved or sight
+        sight = after or sight
 
 
 @dataclass(frozen=True)
@@ -334,12 +341,160 @@ def _find_page(ctx: Context, timeout: float) -> Hunt:
         remaining = deadline - time.monotonic()
         # Half of what is left, so a window that appears later still gets a look.
         budget = remaining if len(candidates) == 1 else remaining / 2
-        sight, attempts, seen = _scroll_to_rewards(page, budget)
+        # Watch the page while it is scrolled: "it stopped moving" is then a fact
+        # about two frames instead of a sleep that hopes the animation is over.
+        with FrameStream(hwnd) as stream:
+            sight, attempts, seen = _scroll_to_rewards(page, budget, stream)
         scrolls += attempts
         most_seen = max(most_seen, seen)
         if sight is not None:
             return Hunt(page, sight, scrolls, most_seen, len(tried))
     return Hunt(None, None, scrolls, most_seen, len(tried))
+
+
+def _sentences(daily: bool) -> tuple[str, str]:
+    """What to call a claim that was proven, and a press that was only seen."""
+    if daily:
+        return "Claimed the daily reward", "Clicked the daily reward's button"
+    return "Claimed another reward", "Clicked another reward's button"
+
+
+@dataclass(frozen=True)
+class Described:
+    """A page that said what it holds: the window, and the rows it published."""
+
+    page: Context
+    cards: list[tree.TreeCard]
+
+
+def _described(ctx: Context, timeout: float) -> Described | None:
+    """Ask each window's accessibility tree for the reward list before scrolling.
+
+    A page that describes itself needs no scrolling and no shape reading: the rows
+    and the thing to press in each are already named. Windows apps hand this over
+    for free, which is why it is tried before the pixels — and why a page that
+    stays silent costs one cheap walk and nothing else.
+    """
+    if not _page_windows(ctx)[:-1]:  # nothing but the chat window yet
+        _await_page_window(ctx, min(PAGE_WINDOW_WAIT, timeout / 4))
+    for info in _page_windows(ctx):
+        hwnd = info.hwnd
+        page = ctx if hwnd == ctx.hwnd else replace(ctx, hwnd=hwnd)
+        try:
+            if hwnd != ctx.hwnd:
+                from tg_launcher.desktop.windows import focus_window
+
+                focus_window(hwnd)
+            cards = tree.read_cards(hwnd)
+        except Exception as exc:  # a tree that cannot be read is not a failure
+            log.debug("could not read the accessibility tree of window %s: %s", hwnd, exc)
+            continue
+        if cards:
+            log.debug(
+                'the page described %d reward rows in "%s"', len(cards), info.title or "its window"
+            )
+            return Described(page, cards)
+    return None
+
+
+def _same_described_row(pressed: tree.TreeCard, again: list[tree.TreeCard]) -> tree.TreeCard | None:
+    """Find the pressed row in a re-read list, by the name the page gave it.
+
+    A row that slides up is still the same card — the page's own label says so,
+    where a pixel band would only say "something is at that height". When the page
+    names nothing, the band is all there is, and it is used.
+    """
+    if pressed.name:
+        named = [row for row in again if row.name and row.name == pressed.name]
+        if named:
+            return named[0]
+    return next(
+        (
+            row
+            for row in again
+            if abs(row.top - pressed.top) <= CARD_TOLERANCE
+            and abs(row.bottom - pressed.bottom) <= CARD_TOLERANCE
+        ),
+        None,
+    )
+
+
+def _claim_described(ctx: Context, found: Described) -> StepResult:
+    """Press the first row that offers something, and check it against the page.
+
+    The check is the same idea as the pixel one, with better evidence: the page
+    says which row lost its button, so a reflowed list cannot be mistaken for a
+    failed press, and a press that changed nothing is reported as one.
+    """
+    cards = found.cards
+    index = next((number for number, card in enumerate(cards) if card.action is not None), None)
+    if index is None:
+        ctx.record("rewards", "none claimable")
+        return StepResult(
+            True,
+            f"the page described {len(cards)} rewards and none of them offers a button",
+            sentence="Every reward was already claimed",
+        )
+    action = cards[index].action
+    if action is None:  # the search above only lands on a row that has one
+        return StepResult(False, f"card {index + 1} stopped offering a button while being read")
+
+    where = (
+        f"the {action.width}x{action.height} button on card {index + 1} "
+        f"at client ({action.cx}, {action.cy})"
+    )
+    daily = index == 0
+    if not daily:
+        log.info("the daily reward was already claimed")
+    claimed, pressed = _sentences(daily)
+
+    if ctx.dry_run:
+        would = (
+            "Dry run: would claim the daily reward"
+            if daily
+            else "Dry run: would claim another reward"
+        )
+        return StepResult(True, f"dry-run: would click {where}", sentence=would)
+
+    click_at_client(found.page, action.cx, action.cy)
+    ctx.record("rewards", where)
+    log.debug("clicked %s", where)
+
+    verdict = "same"
+    for _attempt in range(VERIFY_TRIES):
+        time.sleep(VERIFY_DELAY)
+        try:
+            again = tree.read_cards(found.page.hwnd)
+        except Exception as exc:  # a tree that stops answering cannot confirm anything
+            log.debug("could not re-read the accessibility tree: %s", exc)
+            again = []
+        if not again:
+            verdict = "moved"
+            break
+        row = _same_described_row(cards[index], again)
+        if row is None:
+            verdict = "moved"
+            break
+        if row.action is None:
+            verdict = "gone"
+            break
+        log.debug("card %d still offers its button; reading it again", index + 1)
+
+    if verdict == "gone":
+        return StepResult(
+            True,
+            f"clicked {where}; the page no longer offers a button on that card",
+            sentence=claimed,
+        )
+    if verdict == "same":
+        row = _same_described_row(cards[index], tree.read_cards(found.page.hwnd))
+        offered = f"{row.action.width}x{row.action.height} " if row and row.action else ""
+        return StepResult(False, f"clicked {where}, but that card still offers a {offered}button")
+    return StepResult(
+        True,
+        f"clicked {where}; the page's list changed afterwards, so the click could not be confirmed",
+        sentence=pressed,
+    )
 
 
 def _unreachable(hunt: Hunt, timeout: float) -> str:
@@ -367,6 +522,14 @@ def claim_rewards_step(*, timeout: float | None = None) -> Step:
     def run(ctx: Context) -> StepResult:
         settings = get_settings()
         budget = settings.reward_timeout if timeout is None else timeout
+
+        # An app that says what it holds is read, not interpreted: no scrolling, no
+        # shapes, no guessing which row is the daily reward. Silence here is not a
+        # failure — it only means the page has to be read from its pixels.
+        described = _described(ctx, budget)
+        if described is not None:
+            return _claim_described(ctx, described)
+
         hunt = _find_page(ctx, budget)
         page = hunt.page or ctx
         sight = hunt.sight
@@ -405,10 +568,7 @@ def claim_rewards_step(*, timeout: float | None = None) -> Step:
         click_at_client(page, action.cx, action.cy)
         ctx.record("rewards", where)
         log.debug("clicked %s", where)
-        claimed = "Claimed the daily reward" if daily else "Claimed another reward"
-        pressed = (
-            "Clicked the daily reward's button" if daily else "Clicked another reward's button"
-        )
+        claimed, pressed = _sentences(daily)
 
         # Read the page a few times, and only call the press dead when the same
         # card keeps offering the same button every time: a card that is still

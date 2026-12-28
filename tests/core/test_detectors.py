@@ -402,3 +402,33 @@ def test_the_style_is_overridable() -> None:
     strict = PillStyle(min_aspect=9.0, max_aspect=10.0)
     assert find_row_pill(row, strict) is None
     assert find_row_pill(row, DEFAULT_PILL_STYLE) is not None
+
+
+def test_both_component_labellings_answer_the_same() -> None:
+    """OpenCV's labelling is the fast path; the flood fill is the reference.
+
+    They are the same answer, so a frame must read identically through either — a
+    numpy-only install gets the slow one and no surprises.
+    """
+    from tg_launcher.core import detectors
+
+    if detectors.cv2 is None:
+        pytest.skip("OpenCV is not installed, so there is only one path")
+
+    mask = np.zeros((60, 80), dtype=bool)
+    mask[4:12, 6:20] = True  # a box
+    mask[12:16, 18:22] = True  # joined to the box's corner: one component
+    mask[30:33, 60:64] = True  # a lone tile
+    mask[40, 10] = True  # a single pixel
+    mask[:, 40:42] = True  # a full-height column
+
+    assert detectors._components_cv2(mask) == detectors._components_flood(mask)
+    assert detectors.components(mask) == detectors._components_flood(mask)
+
+
+def test_the_mode_colour_is_exact() -> None:
+    row = np.zeros((10, 20, 3), dtype=np.uint8)
+    row[:, :] = (7, 9, 11)
+    row[2:4, 2:5] = (200, 30, 40)  # a small glyph, not the background
+
+    assert tuple(int(v) for v in row_background(row)) == (7, 9, 11)
