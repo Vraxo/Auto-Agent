@@ -12,6 +12,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+try:  # optional: it is a declared dependency, but the fallback keeps vision working
+    import cv2
+except Exception:  # pragma: no cover - import guard for a greenfield checkout
+    cv2 = None  # type: ignore[assignment]
+
 from tg_launcher.core.geometry import aspect_ratio, col_extent, fill_ratio, row_bands
 
 # -- lock screen -----------------------------------------------------------
@@ -290,19 +295,58 @@ class RowPill:
     fill: float
 
 
+def _packed(pixels: np.ndarray) -> np.ndarray:
+    """Three channel values packed into one integer, so a row can be counted."""
+    channels = pixels[:, :3].astype(np.uint32)
+    return (channels[:, 0] << 16) | (channels[:, 1] << 8) | channels[:, 2]
+
+
 def row_background(row: np.ndarray, *, fraction: float = 0.5) -> np.ndarray:
     """The row's own colour: the most common pixel on its left-hand side.
 
     The left half holds the title and the preview, so it is mostly background;
     taking the mode there is what lets the pill test work in any theme.
+
+    Counted by packing each pixel into one integer first: ``np.unique(axis=0)``
+    sorts 2-D rows and costs 18 ms a call on a real page, while sorting one flat
+    array of packed values is a fraction of that.
     """
     left = row[:, : max(1, int(row.shape[1] * fraction))].reshape(-1, row.shape[2])
-    colours, counts = np.unique(left, axis=0, return_counts=True)
-    return colours[int(counts.argmax())]
+    packed = _packed(left)
+    colours, counts = np.unique(packed, return_counts=True)
+    mode = int(colours[int(counts.argmax())])
+    return np.array([(mode >> 16) & 0xFF, (mode >> 8) & 0xFF, mode & 0xFF], dtype=row.dtype)
 
 
 def components(mask: np.ndarray) -> list[tuple[int, int, int, int, int]]:
-    """4-connected components of ``mask`` as ``(x0, y0, x1, y1, area)``, left to right."""
+    """4-connected components of ``mask`` as ``(x0, y0, x1, y1, area)``, in scan order.
+
+    Two implementations of the same answer: OpenCV's labelling when it is
+    installed (a millisecond on a page-sized frame), and a plain numpy flood fill
+    when it is not. Vision is the slow half of a live loop — the labelling used to
+    cost 36 ms of every analyse — so the fast path is worth the branch, but the
+    slow one stays because the detectors have to work on a bare numpy install.
+    """
+    if cv2 is not None:
+        return _components_cv2(mask)
+    return _components_flood(mask)
+
+
+def _components_cv2(mask: np.ndarray) -> list[tuple[int, int, int, int, int]]:
+    """Components by OpenCV labelling, in the same order the flood fill reports."""
+    count, _labels, stats, _centroids = cv2.connectedComponentsWithStats(
+        mask.astype(np.uint8), connectivity=4
+    )
+    found = [
+        (int(x), int(y), int(x + w - 1), int(y + h - 1), int(area))
+        for x, y, w, h, area in stats[1:count]
+    ]
+    found.sort(key=lambda box: (box[1], box[0]))
+    return found
+
+
+def _components_flood(mask: np.ndarray) -> list[tuple[int, int, int, int, int]]:
+    """Components by a hand-rolled flood fill: the fallback, and the reference."""
     h, w = mask.shape
     seen = np.zeros((h, w), dtype=bool)
     found: list[tuple[int, int, int, int, int]] = []

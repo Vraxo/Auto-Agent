@@ -146,8 +146,15 @@ def _icon_boxes(
     boxes: list[tuple[int, int, int, int, int]],
     width: int,
     style: CardStyle,
+    offset: int = 0,
 ) -> list[tuple[int, int, int, int]]:
-    """Boxes the size of a status icon, on the icon's side of the frame."""
+    """Boxes the size of a status icon, on the icon's side of the frame.
+
+    ``offset`` is where the searched strip starts in the frame, so boxes measured
+    in a cropped strip are reported in frame pixels. The strip is worth cropping
+    to: the icons are a tenth of the frame, and a mask of the whole page is a mask
+    full of glyphs to label and merge for nothing.
+    """
     found = []
     for x0, y0, x1, y1, area in boxes:
         box_w = x1 - x0 + 1
@@ -158,9 +165,9 @@ def _icon_boxes(
             continue
         if area / (box_w * box_h) > style.max_icon_fill:
             continue
-        if (x0 + x1) / 2 < width * style.icon_side:
+        if (x0 + x1) / 2 + offset < width * style.icon_side:
             continue
-        found.append((x0, y0, x1, y1))
+        found.append((x0 + offset, y0, x1 + offset, y1))
     return found
 
 
@@ -276,7 +283,15 @@ def find_cards(
     if width < style.min_frame_width or height < style.min_frame_height:
         return []
 
-    icons = _column(_icon_boxes(_fragments(drawn_mask(frame, style)), width, style), style)
+    # Only the icon's side of the frame can hold an icon: crop before the mask, so
+    # the components to label and merge are the marks that matter and not every
+    # glyph of every card.
+    strip_left = max(0, int(width * style.icon_side) - style.max_icon)
+    strip = frame[:, strip_left:]
+    icons = _column(
+        _icon_boxes(_fragments(drawn_mask(strip, style)), width, style, offset=strip_left),
+        style,
+    )
     centres = _rows(icons, style)
     if not centres:
         return []

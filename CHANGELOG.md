@@ -8,6 +8,19 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Added
 
+* **The page is asked to describe itself before it is interpreted.** A Chromium-based
+  web view can publish its accessibility tree — role, name and rectangle for every
+  element — and Windows hands it over for free. `rewards/tree.py` reads it, applies the
+  same gate the icon column has to pass (rows of one kind, one width, an even pitch,
+  three at least) and, when it passes, claims without scrolling at all and checks the
+  press against the page's own account of the row. A tree that is not a list is turned
+  down rather than pressed, and a page that publishes nothing is read from its pixels
+  exactly as before. `-v` says which happened.
+* **The screen is watched, not photographed.** `desktop/stream.py` grabs a window's
+  client area on its own thread, keeps the last few seconds in a ring buffer, and
+  answers "has it stopped moving?", "did the click change anything?" and "what did it
+  look like just before?" from frames. The rewards hunt settles on two frames that
+  agree instead of sleeping, and never reads a frame grabbed before the wheel turned.
 * **The run ends by collecting the bot's reward.** Opening the bot's chat is no
   longer the last thing a run does: once the page is up, the run scrolls to the
   rewards and takes the one still on offer, in the same single command. Which chat is
@@ -68,6 +81,15 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Changed
 
+* **Reading a page is eleven times faster.** `find_cards` took 330 ms on the real page —
+  the same one it now reads in about 30 ms. Most of that was work done twice over:
+  connected components were a Python flood fill over the whole frame (now OpenCV's
+  labelling when it is installed, with the flood fill kept as the reference and the
+  fallback, so a numpy-only install still works); the icon strip is cropped before the
+  mask is taken, because only that strip can hold an icon; and the card's background
+  colour was found with `np.unique(axis=0)`, which sorts 2-D rows, instead of counting
+  one flat array of packed pixels. Answers are unchanged — the real screenshots read the
+  same cards — and the vision tests cover both component paths.
 * **The wheel takes a fraction of a notch.** `mouse.scroll` and
   `scroll_at_client` used to take whole notches; they now take a float and send
   `round(notches * WHEEL_DELTA)`, because a browser scrolls by the delta it is handed

@@ -120,3 +120,19 @@ def test_the_local_background_smooths_a_drawn_on_area_away() -> None:
 
     # Over the block's middle the blur is mostly the block itself.
     assert int(background[30, 40, 0]) > 120
+
+
+def test_the_page_reads_the_same_without_opencv(monkeypatch) -> None:
+    """The labelling fast path is optional: the fallback must read the same cards."""
+    from tg_launcher.core import detectors
+
+    frame = page_frame(claimable=(0, 2))
+    fast = find_cards(frame)
+
+    monkeypatch.setattr(detectors, "cv2", None)
+    slow = find_cards(frame)
+
+    assert [(card.top, card.bottom) for card in slow] == [(card.top, card.bottom) for card in fast]
+    assert [(card.action.width if card.action else None) for card in slow] == [
+        (card.action.width if card.action else None) for card in fast
+    ]

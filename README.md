@@ -196,11 +196,11 @@ nothing has to be picked out of a layer shared with everything else.
 | Folder | What lives there |
 |---|---|
 | `core/` | the shared, OS-free engine: `config`, `geometry`, `logfmt`, `runner` (steps/report), `vision` (template matching), `detectors` (frame heuristics) |
-| `desktop/` | Windows desktop automation: `capture`, `windows`, `mouse`, `dpi`, `process`, `locator`, `uia`, `debug`, `interaction`, and `steps` (declarative click targets) |
+| `desktop/` | Windows desktop automation: `capture`, `stream` (a window watched as frames), `windows`, `mouse`, `dpi`, `process`, `locator`, `uia`, `debug`, `interaction`, and `steps` (declarative click targets) |
 | `unlock/` | the generic passcode-screen unlock: `unlock` (logic, OS-free) and `lockscreen` (the Windows `UnlockIO`) |
 | `chats/` | open a chat by title: `chats` (title matching over UIA snapshots) and `steps` (the step that presses its button) |
 | `launch/` | bring an app to the foreground and act on it: `workflow` plus the composable `actions` |
-| `rewards/` | collect what a bot hands out: `page` (the page's vision model) and `steps` (scroll to the list, press the button, check it took, and whether a run opened the right chat) |
+| `rewards/` | collect what a bot hands out: `tree` (the list as the page describes it), `page` (the vision model, for pages that do not), and `steps` (read the list, press the button, check it took, and whether a run opened the right chat) |
 | `telegram/` | the Telegram recipe: `recipe` (the recipe itself), `steps` (regions/targets), `unlock` (the passcode screen) and `assets/` (the two templates) |
 | `app/` | the entry point: `cli`, `doctor` and the `recipes` registry |
 
@@ -317,6 +317,17 @@ the whole model, and neither needs a colour table:
    and a word or a status glyph does not, so "is there a block?" *is* the
    claimed-or-not question.
 
+**The page is asked before it is interpreted.** A Chromium-based web view can publish
+its accessibility tree — a role, a name and a rectangle for every element it draws — and
+Windows hands that over for free. So the first thing the step does is ask each window,
+and when the answer looks like a list (rows of one kind, one width, an even pitch, three
+at least) it works from what the page said: no scrolling, no shapes, and a check after
+the press that is better evidence than any frame ("that row lost its button"). The same
+gate the icon column has to pass is applied to the tree, so a chat that publishes a few
+buttons is turned down instead of pressed; a page that stays silent costs one cheap walk
+and nothing else. `-v` says which happened: `the page described 4 reward rows in "…"`,
+or `the page's tree is not shaped like a list of rewards`.
+
 The step scrolls the way a person would: back to the top first (a card is only "the
 first" from up there), then a quarter turn of the wheel at a time, waiting for the page
 to stop moving between looks, until the top card is on screen whole. The small step is
@@ -354,6 +365,17 @@ so and takes the next card that still offers something — a run that stopped at
 "already done" would quit one card short of what the page clearly still has. When
 nothing is left it says `Every reward was already claimed` and touches nothing, so
 the step is safe to run twice.
+
+**The page is watched, not photographed.** A decision taken from one screenshot is a
+guess about what happened between screenshots, so while the list is being hunted the
+window is grabbed on its own thread (`desktop/stream.py`), the last few seconds kept in a
+ring buffer, and every question answered from frames: "has it stopped moving?" is two
+frames that agree, not a sleep that hopes the animation is over, and a frame grabbed
+*before* a wheel was turned is never read as a page that did not move. Grabbing is cheap
+(a few milliseconds a frame); understanding a frame is the expensive part, which is why
+the stream only grabs and the analysis happens once per decision. Measured on the real
+page, that analysis is now about 30 ms — it was 330 ms — so the run reads the page
+instead of waiting on it (0.5 s for a full claim, in the smoke run below).
 
 What a click did not change is not reported as success: if the same card, in its own
 place, still offers the same-sized button when the page is read a second and a third
