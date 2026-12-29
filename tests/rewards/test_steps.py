@@ -74,7 +74,13 @@ PIXELS_PER_NOTCH = 60
 
 
 def _page_that_travels(
-    state, *, claimable=(0,), cards=4, pixels=PIXELS_PER_NOTCH, whole_notches_only=False
+    state,
+    *,
+    claimable=(0,),
+    cards=4,
+    pixels=PIXELS_PER_NOTCH,
+    whole_notches_only=False,
+    content=None,
 ):
     """A page that scrolls like a web view: nothing rendered until the wheel moves.
 
@@ -84,7 +90,8 @@ def _page_that_travels(
     makes a look taken two notches on land two notches down.
 
     ``whole_notches_only`` models the web views that round a fraction of a notch
-    away instead of scrolling by it.
+    away instead of scrolling by it, and ``content`` is how far down the page can
+    go before it is at its end.
     """
     travel = {"pixels": 0.0, "seen": 0}
 
@@ -94,6 +101,8 @@ def _page_that_travels(
         if whole_notches_only:
             fresh = [notch for notch in fresh if abs(notch) >= 1]
         travel["pixels"] = max(0.0, travel["pixels"] - sum(fresh) * pixels)
+        if content is not None:  # a page that stops at the end of its own content
+            travel["pixels"] = min(travel["pixels"], float(content))
         offset = round(travel["pixels"])
         if not offset:
             return fake_page.loading_frame()
@@ -469,6 +478,58 @@ def tree_row(index: int, *, button: bool):
     return TreeCard(
         name=f"Reward {index + 1}", top=top, bottom=top + 124, left=16, right=460, action=action
     )
+
+
+#: How tall the fake window is: a list of eight cards is taller than one screen.
+WINDOW_HEIGHT = 500
+
+
+def _content(cards: int) -> int:
+    """How far down the fake list can be scrolled before it ends."""
+    return fake_page.CARD_TOP + cards * fake_page.CARD_PITCH - WINDOW_HEIGHT + 40
+
+
+def test_a_claimable_card_below_the_ones_on_screen_is_found(desktop, monkeypatch) -> None:
+    """The list opens on claimed cards; the one that still offers a button is below.
+
+    This is the real page: the daily reward is its first card, and once it has been
+    taken the screen shows a few claimed cards with nothing to press. An answer
+    taken from that screen alone would be a guess.
+    """
+    state = desktop
+    _settle(monkeypatch)
+    configure(reward_timeout=5.0)  # the walk needs more than a moment
+    _show(
+        monkeypatch,
+        _page_that_travels(state, claimable=(6,), cards=8, content=_content(8)),
+    )
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Claimed another reward"
+    assert len(state.clicks) == 1
+    assert any(notches < 0 for notches in state.wheels)
+
+
+def test_nothing_to_claim_is_only_said_once_the_list_has_been_read_to_its_end(
+    desktop, monkeypatch, caplog
+) -> None:
+    state = desktop
+    _settle(monkeypatch)
+    configure(reward_timeout=5.0)  # the walk needs more than a moment
+    caplog.set_level("INFO", logger="tg_launcher.rewards.steps")
+    _show(monkeypatch, _page_that_travels(state, claimable=(), cards=8, content=_content(8)))
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Every reward was already claimed"
+    # The answer says where it got to, so a wrong one is visible without -v.
+    assert "read to its end after" in result.detail
+    assert "none of them offering a button" in caplog.text
+    assert "read to its end" in caplog.text
+    assert any(notches < 0 for notches in state.wheels)
 
 
 def test_a_page_with_nothing_left_to_claim_says_so(desktop, monkeypatch) -> None:
