@@ -91,6 +91,12 @@ def install() -> FakeDesktop:
     _bind(
         win32con,
         VK_MENU=0x12,
+        VK_UP=0x26,
+        VK_DOWN=0x28,
+        VK_PRIOR=0x21,
+        VK_NEXT=0x22,
+        VK_HOME=0x24,
+        VK_END=0x23,
         KEYEVENTF_KEYUP=0x0002,
         SW_SHOW=5,
         SW_RESTORE=9,

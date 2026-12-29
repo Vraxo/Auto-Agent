@@ -22,6 +22,16 @@ log = logging.getLogger(__name__)
 #: the pointer has been told about it, and a web view that is not yet hovered drops it.
 WHEEL_SETTLE = 0.03
 
+#: Seconds to let one key press land before the next.
+KEY_SETTLE = 0.02
+
+#: Arrow presses one wheel notch is worth, for a page that will not take the wheel.
+#: An arrow key moves a Chromium page about a line, a wheel notch about three.
+ARROWS_PER_NOTCH = 4
+
+#: Most arrow presses for a single look, so a big step cannot fling the page away.
+MAX_KEY_PRESSES = 8
+
 
 def coords_of(result: Any) -> tuple[float, float] | None:
     """Extract ``(x, y)`` from a detection, a tuple, or anything with ``cx/cy``."""
@@ -181,6 +191,33 @@ def scroll_at_client(ctx: Any, cx: int, cy: int, notches: float) -> None:
     smooth_move(sx, sy)
     time.sleep(WHEEL_SETTLE)
     scroll(notches)
+
+
+def key_scroll_at_page(ctx: Any, notches: float) -> None:
+    """Scroll the page with the arrow keys: negative ``notches`` scrolls down.
+
+    The wheel is the polite way to move a web view, and the only one that always
+    works — but a page that takes the wheel for itself (a chart, a canvas, a handler
+    that calls ``preventDefault``) still moves on the keyboard, which goes to the
+    focused document rather than to whatever happens to be under the pointer. Keys
+    are also what this project already uses to open Telegram's own menu, so injected
+    key presses are known to land on these windows.
+
+    Like the wheel this happens in dry-run mode too: what a step wants to press is
+    below the fold, and a dry run that never scrolled could not report it.
+    """
+    import win32api
+    import win32con
+
+    from tg_launcher.desktop.windows import focus_window
+
+    presses = max(1, min(MAX_KEY_PRESSES, round(abs(notches) * ARROWS_PER_NOTCH)))
+    key = win32con.VK_DOWN if notches < 0 else win32con.VK_UP
+    focus_window(ctx.hwnd)
+    for _ in range(presses):
+        win32api.keybd_event(key, 0, 0, 0)
+        win32api.keybd_event(key, 0, win32con.KEYEVENTF_KEYUP, 0)
+        time.sleep(KEY_SETTLE)
 
 
 def click_at_client(

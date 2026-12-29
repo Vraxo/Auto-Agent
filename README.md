@@ -355,13 +355,18 @@ but cannot cross it unseen, which is what makes "the first card I can see" the p
 first card. Whole notches, two at a time, were enough to carry the first card out of
 frame and leave the second exactly where the first had been — a frame that looks
 exactly like a list which simply starts at card two. What the frame shows is the only
-input — no page height, no pixel counts. The wheel is turned at one point at a time,
-and a point that changes nothing is left behind for the next: a web view can take the
-wheel for itself over a chart, a donut gauge or a canvas, and then every turn at that
-point does nothing at all, which looks exactly like a page that will not scroll. The
-pointer is given a moment to land before the wheel turns, too — a wheel can otherwise
-arrive before the window under the pointer has been told about it, and a web view that
-is not yet hovered drops it. Then it presses the first card that still
+input — no page height, no pixel counts. The page is asked to move in a fixed order
+and each way of asking is only given up on once a whole round of it has changed
+nothing: the wheel at one point at a time (a web view can take the wheel for itself
+over a chart, a donut gauge or a canvas, and then every turn at that point does nothing
+at all, which looks exactly like a page that will not scroll), then the wheel with a
+whole notch instead of a quarter (some web views round a fraction away rather than
+scrolling by it), then the arrow keys (a page can swallow the wheel outright and still
+move for the focused document — and keys are what this project already uses to open
+Telegram's own menu, so they are known to land on these windows), then two arrows at a
+time. The pointer is given a moment to land before the wheel turns, too — a wheel can
+otherwise arrive before the window under the pointer has been told about it, and a web
+view that is not yet hovered drops it. Then it presses the first card that still
 draws a button, and looks again to see whether the card stopped drawing it.
 
 **The page may live in a window of its own.** Telegram gives a bot's mini-app its own
@@ -439,9 +444,9 @@ the click could not be confirmed` — instead of calling a click that worked ski
 the run as `Skipped claim_rewards (…)` rather than undoing a run that already opened
 the bot, and what follows the parenthesis says which of three problems it hit: `the
 page never showed a list of rewards` (it scrolled, and no card was ever card-shaped),
-`the page would not scroll` (the wheel changed nothing at any of the points it was
-turned at, so nothing below the fold could be looked at) or `the page could not be
-read` (the window never returned a frame at all). A dry run scrolls — the rewards are
+`the page would not scroll down` (neither the wheel at any of its four points nor the
+arrow keys moved it, so nothing below the fold could be looked at) or `the page could
+not be read` (the window never returned a frame at all). A dry run scrolls — the rewards are
 below the fold, so it has to — but it never clicks, and says which button it would
 have pressed.
 

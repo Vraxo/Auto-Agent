@@ -24,6 +24,10 @@ from tg_launcher.rewards import steps as reward_steps
 #: Client origin of the fake window, so clicks prove the client→screen hop.
 ORIGIN = (100, 50)
 
+#: The down arrow, and what one press of it moves the fake page by.
+ARROW_DOWN = 0x28
+ARROW_PIXELS = 40
+
 
 @pytest.fixture
 def desktop(monkeypatch):
@@ -503,6 +507,38 @@ def test_a_dry_run_scrolls_but_never_clicks(desktop, monkeypatch) -> None:
     assert state.wheels  # it still had to look at the page to know that
 
 
+def test_a_page_that_ignores_the_wheel_is_scrolled_with_the_keyboard(desktop, monkeypatch) -> None:
+    """A web view can take the wheel for itself and still answer the arrow keys.
+
+    This page does not move for the wheel at all, whatever point or step it is turned
+    at — a handler calling ``preventDefault``, a chart, a canvas. The keyboard goes to
+    the focused document instead, and one arrow press is small enough to keep the
+    "first card I can see is the first card" promise.
+    """
+    state = desktop
+    _settle(monkeypatch)
+    travel = {"pixels": 0, "seen": 0}
+
+    def look():
+        fresh = state.keys[travel["seen"] :]
+        travel["seen"] = len(state.keys)
+        downs = sum(1 for vk, flags in fresh if vk == ARROW_DOWN and not flags)
+        travel["pixels"] = max(0, travel["pixels"] + downs * ARROW_PIXELS)
+        if not travel["pixels"]:
+            return fake_page.loading_frame()
+        left = () if state.clicks else (0,)
+        return fake_page.page_frame(cards=4, claimable=left, offset=travel["pixels"])
+
+    _show(monkeypatch, look)
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Claimed the daily reward"
+    assert state.wheels  # the wheel was not skipped — it was tried and left behind
+    assert any(vk == ARROW_DOWN for vk, _flags in state.keys)
+
+
 def test_a_wheel_point_that_swallows_the_wheel_is_left_behind(desktop, monkeypatch) -> None:
     """A chart or a canvas can take the wheel for itself, and the page is still there.
 
@@ -545,9 +581,10 @@ def test_a_page_that_never_shows_a_list_fails_with_what_it_saw(desktop, monkeypa
     result = run()
 
     assert not result.ok
-    # A page that never moves under the wheel is a different failure from a page with
-    # no cards on it, and the message says which one this was.
-    assert "would not scroll" in result.detail
+    # A page that never moves is a different failure from a page with no cards on it,
+    # and the message says which one this was — including both ways it was asked.
+    assert "would not scroll down" in result.detail
+    assert "arrow keys" in result.detail
     assert "scrolled" in result.detail
 
 
@@ -762,6 +799,7 @@ def test_another_window_that_shows_nothing_falls_through(desktop, monkeypatch) -
     """A second window is a guess, not an answer: if it shows no cards, look on."""
     state = desktop
     _settle(monkeypatch)
+    configure(reward_timeout=4.0)  # the first window is a dead end and has to be proven
     state.add_window("Telegram Settings", origin=(600, 200), client_size=(500, 400))
     _show_per_window(
         monkeypatch,
@@ -787,6 +825,9 @@ def test_a_page_hidden_in_another_window_is_not_reported_as_missing(desktop, mon
     """Both windows empty: the failure says how many windows it looked in."""
     state = desktop
     _settle(monkeypatch)
+    # Proving a page will not move costs a whole ladder of tries, so a second window
+    # needs more than the default second of test budget to get its turn.
+    configure(reward_timeout=4.0)
     state.add_window("Bot, Baraye Azadi App")
     _show_per_window(monkeypatch, lambda hwnd: fake_page.loading_frame())
 
