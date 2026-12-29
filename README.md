@@ -328,6 +328,24 @@ buttons is turned down instead of pressed; a page that stays silent costs one ch
 and nothing else. `-v` says which happened: `the page described 4 reward rows in "…"`,
 or `the page's tree is not shaped like a list of rewards`.
 
+**But a tree cannot say "there is nothing left to claim".** It answers "which row has a
+button?" and cannot answer "has any row, anywhere, got one?" — it publishes the rows the
+page has *drawn*, so a row below the fold has no button in it yet, and only the kinds of
+control the app names show up at all. So the tree is used for the one thing it is good
+at: finding a button without scrolling. When it names rows and no button, the step does
+not answer from it — the page goes back to the pixel reader, which scrolls to the list
+and looks at it, and only that answer becomes `Every reward was already claimed`. The
+detail gives both readers their say:
+
+```
+4 cards on screen and none of them offered a button in the 3.0s it was watched;
+the 5 rows the page described offered none either
+```
+
+so an answer that looks wrong says which two readers agreed on it. It also means a page
+that describes itself no longer gets three seconds to produce a button it never had: the
+wait belongs to the reader that decides, and that is the pixels.
+
 The step scrolls the way a person would: back to the top first (a card is only "the
 first" from up there), then a quarter turn of the wheel at a time, waiting for the page
 to stop moving between looks, until the top card is on screen whole. The small step is
