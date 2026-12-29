@@ -93,7 +93,6 @@ def page_frame(
     palette = LIGHT if light else DARK
     canvas = loading_frame(width=width, height=height + offset, light=light)
     accent = np.array(palette["accent"], dtype=np.uint8)
-    done = np.array(palette["done"], dtype=np.uint8)
     left, right = CARD_INSET, width - CARD_INSET
     frame = canvas  # drawn in full, cropped at the end
 
@@ -111,7 +110,7 @@ def page_frame(
         # The countdown a card shows once it has been dealt with.
         frame[top + 92 : top + 98, left + 12 : left + 82] = palette["accent"]
         if icons:
-            _ring(frame, right - 22, icon_cy, tuple(int(channel) for channel in done))
+            _ring(frame, right - 22, icon_cy, palette["done"])
         if page_index in claimable:
             width = BUTTON_WIDTH + BUTTON_STEP * page_index
             frame[top + 75 : top + 115, left + 8 : left + 8 + width] = accent

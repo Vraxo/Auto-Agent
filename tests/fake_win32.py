@@ -148,12 +148,17 @@ def install() -> FakeDesktop:
         elif cmd == win32con.SW_MINIMIZE:
             window.iconic = True
 
+    def looked(hwnd: int, which: int) -> bool:
+        """One of the boolean facts about a window, or ``False`` if it is gone."""
+        seen = desktop.look(hwnd)
+        return bool(seen and seen[which])
+
     win32gui = _module("win32gui")
     _bind(
         win32gui,
         IsWindow=is_window,
-        IsWindowVisible=lambda hwnd: bool(desktop.look(hwnd) and desktop.look(hwnd)[3]),
-        IsIconic=lambda hwnd: bool(desktop.look(hwnd) and desktop.look(hwnd)[4]),
+        IsWindowVisible=lambda hwnd: looked(hwnd, 3),
+        IsIconic=lambda hwnd: looked(hwnd, 4),
         GetForegroundWindow=lambda: desktop.foreground,
         SetForegroundWindow=set_foreground,
         ShowWindow=show_window,

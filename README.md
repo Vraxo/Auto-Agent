@@ -556,6 +556,11 @@ cover:
 * `tests/rewards/test_steps.py` — the claim step against a page that answers the
   wheel: it scrolls, presses the right button, notices a claim the page refused, and
   leaves a page with nothing left alone.
+* `tests/desktop/test_stream.py` — the frame stream itself: the buffer's window,
+  stillness as two frames that agree, the change a click makes, and a frame grabbed
+  before the wheel never being read as a page that did not move. The fake grabber ticks
+  at a fixed short interval rather than as fast as it can, so no test races the clock it
+  is testing.
 * `tests/launch/test_actions.py`, `tests/unlock/test_unlock.py`,
   `tests/app/test_recipes.py` — the composition layer: sequences, conditionals,
   retries, typed keys, and the whole unlock flow against a fake `UnlockIO` — no
