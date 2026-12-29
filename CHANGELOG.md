@@ -34,13 +34,13 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
   the card's own background is the button a card offers while it still has something
   to press. The step wheels back to the top, then one nudge at a time, looking after
   each, until the first card is on screen whole; presses its button; and looks again
-  to check the card stopped offering one. `Claimed the daily reward`,
-  `Claimed another reward`, `Every reward was already claimed` are the sentences, and
-  a click that changed nothing is a failure that names the button it pressed rather
-  than a claim it cannot back up. When the daily reward is already taken the step says
-  so (`the daily reward was already claimed`) and takes the next card that still
-  offers something. A dry run scrolls (the rewards are below the fold) but never
-  clicks. It is a step of the Telegram workflow, so `--list-steps` shows it and
+  to check the card stopped offering one. `Claimed the daily reward` and
+  `The daily reward was already claimed` are the sentences, and a click that changed
+  nothing is a failure that names the button it pressed rather than a claim it cannot
+  back up. Only the daily reward is pressed: the list's other cards draw buttons that
+  claim nothing — an invite card's opens a sheet and stays where it is — which is what
+  the 11:14 run below turned up. A dry run scrolls (the rewards are below the fold) but
+  never clicks. It is a step of the Telegram workflow, so `--list-steps` shows it and
   `--dry-run` reports it; `--reward-timeout`/`TG_REWARD_TIMEOUT` bounds how long the
   page gets to render. Reusable pieces: `rewards/page.py` (the page
   model), `core/detectors.components` (now public, shared with the chat pill) and
@@ -48,18 +48,28 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Fixed
 
-* **"Nothing left to claim" was answered from the cards that happened to be on screen.**
-  The claimable card can sit below them — on the real page the daily reward is the first
-  card, and the list opens on a screenful of cards already taken. So a page that shows
-  cards and no button now has its list *read to the end* before the answer is given: a
-  fraction of a notch at a time, each look aimed at half a row by measuring how far the
-  list actually travelled (the page decides how big a notch is, so the step measures
-  rather than assumes), until a card offers a button or the page stops moving even when
-  the wheel is turned by a screenful. The detail says how far it got
-  (`… the list was read to its end after 9 scrolls`), and the same evidence is written to
-  the *normal* log together with the window it was read from — an answer like this one is
-  worth nothing without it: `4 cards in "Baraye Azadi App", none of them offering a
-  button; the list was read to its end after 9 scrolls`.
+* **The step pressed a card that was never a reward, and the run ended with a click it
+  could not confirm.** At 11:14 a live run found no button on the daily card — it was
+  already taken — so it took the next card that offered one, which on this page is
+  *دعوت از دوستان* ("invite friends"). That button opens a share sheet and stays exactly
+  where it was, so the check after the press found the same card offering the same
+  83x40 button and reported `clicked … but that card still offers a button`, which skipped
+  the step. Only the daily reward is pressed now — it is the page's first card, and that
+  is the thing this step is for. The other cards' buttons are *read*, not pressed, and
+  said so in the answer (`1 other card offers a button, and only the daily reward is
+  pressed`) along with the window and card count, in the normal log:
+
+  ```
+  INFO the daily reward offers no button in "Baraye Azadi App"; 4 cards on screen, 1 of them offering one, none pressed
+  ```
+* **A press the page ignored was reported as a dead click.** A button drawn before its
+  handler is wired, and a press that lands while the list is still sliding, both look
+  exactly like a click that missed — and the step pressed once, read, and gave up. The
+  daily reward's button is now pressed again (up to three times, a look apart), each
+  attempt aimed at where the card says it is *now* rather than where it was first read,
+  and only then is the click called dead — with the number of presses in the failure
+  (`clicked … 3 times, but the daily reward still offers a 75x40 button`). The
+  accessibility path does the same, re-aiming at the row the page names.
 * **A page with no button in its accessibility tree was called already claimed without
   being looked at.** The tree reader answers "which row has a button?" well, and "has
   *any* row, anywhere, got one?" not at all: it publishes the rows the page has *drawn*
@@ -68,8 +78,8 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
   never scrolled the page. A tree with no button is now a question, not an answer: the
   page goes back to the pixel reader, which scrolls to the list and looks at it, and
   *that* is where the answer comes from — the detail names both readers
-  (`… none of them offered a button in the 3.0s it was watched; the 5 rows the page
-  described offered none either`). The tree is still the fast path when it can see a
+  (`… the first of them offered no button in the 3.0s it was watched; the page described
+  5 rows`). The tree is still the fast path when it can see a
   button: no scrolling, and the press checked against the page's own account of the row.
   The three-second wait a described page used to get went with it — a tree with nothing
   to press is no longer given time to change its mind, because it is not the reader that
