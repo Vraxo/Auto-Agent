@@ -359,12 +359,15 @@ input — no page height, no pixel counts. The page is asked to move in a fixed 
 and each way of asking is only given up on once a whole round of it has changed
 nothing: the wheel at one point at a time (a web view can take the wheel for itself
 over a chart, a donut gauge or a canvas, and then every turn at that point does nothing
-at all, which looks exactly like a page that will not scroll), then the wheel with a
-whole notch instead of a quarter (some web views round a fraction away rather than
-scrolling by it), then the arrow keys (a page can swallow the wheel outright and still
-move for the focused document — and keys are what this project already uses to open
-Telegram's own menu, so they are known to land on these windows), then two arrows at a
-time. The pointer is given a moment to land before the wheel turns, too — a wheel can
+at all, which looks exactly like a page that will not scroll), then one arrow key, then
+two (a page can swallow the wheel outright and still move for the focused document —
+and keys are what this project already uses to open Telegram's own menu, so they are
+known to land on these windows). **No step moves the page by more than half a card,
+ever.** A whole wheel notch is about a card's height, and asking for one — the obvious
+way to hurry a page that ignores fractions of a notch — pressed the *second* card in a
+live run: the first card left the frame between two looks and the second landed exactly
+where it had been. Asking again at a small step is slower, but it cannot lie about
+which card came first. The pointer is given a moment to land before the wheel turns, too — a wheel can
 otherwise arrive before the window under the pointer has been told about it, and a web
 view that is not yet hovered drops it. Then it presses the first card that still
 draws a button, and looks again to see whether the card stopped drawing it.

@@ -24,7 +24,8 @@ from tg_launcher.rewards import steps as reward_steps
 #: Client origin of the fake window, so clicks prove the client→screen hop.
 ORIGIN = (100, 50)
 
-#: The down arrow, and what one press of it moves the fake page by.
+#: The arrows, and what one press of one moves the fake page by.
+ARROW_UP = 0x26
 ARROW_DOWN = 0x28
 ARROW_PIXELS = 40
 
@@ -88,16 +89,23 @@ def _page_that_travels(
     makes a look taken two notches on land two notches down.
 
     ``whole_notches_only`` models the web views that round a fraction of a notch
-    away instead of scrolling by it.
+    away instead of scrolling by it. They still answer the arrow keys, which is
+    what the step falls back to — one arrow is a smaller step than a notch, so the
+    page stays scrollable without the step having to grow.
     """
-    travel = {"pixels": 0.0, "seen": 0}
+    travel = {"pixels": 0.0, "seen": 0, "keys": 0}
 
     def look():
         fresh = state.wheels[travel["seen"] :]
         travel["seen"] = len(state.wheels)
         if whole_notches_only:
             fresh = [notch for notch in fresh if abs(notch) >= 1]
-        travel["pixels"] = max(0.0, travel["pixels"] - sum(fresh) * pixels)
+        pressed = state.keys[travel["keys"] :]
+        travel["keys"] = len(state.keys)
+        downs = sum(1 for vk, flags in pressed if vk == ARROW_DOWN and not flags)
+        ups = sum(1 for vk, flags in pressed if vk == ARROW_UP and not flags)
+        keys = (downs - ups) * ARROW_PIXELS
+        travel["pixels"] = max(0.0, travel["pixels"] - sum(fresh) * pixels + keys)
         offset = round(travel["pixels"])
         if not offset:
             return fake_page.loading_frame()
@@ -223,10 +231,12 @@ def test_a_page_that_travels_a_card_is_not_scrolled_past_its_first(desktop, monk
 
 
 def test_a_page_that_ignores_a_fraction_of_a_notch_is_still_scrolled(desktop, monkeypatch) -> None:
-    """Some web views round a small wheel delta away; the step must ask for more.
+    """Some web views round a small wheel delta away; the arrow keys still move them.
 
-    A smaller step is what keeps the first card from being skipped, so the fallback
-    is a bigger one only after the wheel has provably moved nothing.
+    This page only answers whole notches, and a whole notch is about a card's height —
+    asking for one is what a live run did, and it pressed the *second* card. So the
+    ladder stays small and changes channel instead: the keys are a smaller step, and
+    the card it presses proves the first one was never left behind.
     """
     state = desktop
     _settle(monkeypatch)
@@ -236,7 +246,51 @@ def test_a_page_that_ignores_a_fraction_of_a_notch_is_still_scrolled(desktop, mo
 
     assert result.ok, result.detail
     assert result.sentence == "Claimed the daily reward"
-    assert any(abs(notch) >= 1 for notch in state.wheels), "it never asked for a whole notch"
+    # The page's first card draws a 75-wide button; the one below it draws 86.
+    assert "the 75x40 button on card 1 of 4" in result.detail
+    assert any(vk == ARROW_DOWN for vk, _flags in state.keys), "it never tried the keyboard"
+
+
+def test_the_frame_it_decided_on_is_kept_when_debug_is_on(desktop, tmp_path) -> None:
+    """``--debug`` leaves the picture the press was made from, not a description of it.
+
+    That file is the only way to answer "the step pressed the second card" after the
+    fact: it is the frame the rows were read from, with those rows outlined.
+    """
+    from tg_launcher.rewards.page import CardRow, RowPill
+
+    configure(debug=True, debug_dir=tmp_path)
+    sight = reward_steps.Sight(
+        cards=[
+            CardRow(
+                cy=60,
+                top=10,
+                bottom=110,
+                action=RowPill(cx=50, cy=60, width=75, height=40, fill=0.95),
+            ),
+            CardRow(cy=185, top=135, bottom=235, action=None),
+        ],
+        frame=np.zeros((300, 200, 3), dtype=np.uint8),
+    )
+
+    reward_steps._keep_the_frame(Context(hwnd=4242), sight)
+
+    saved = list(tmp_path.glob("*claim_rewards*.png"))
+    assert saved, "the frame the step read was not saved"
+
+
+def test_no_frame_is_kept_without_debug(desktop, tmp_path) -> None:
+    from tg_launcher.rewards.page import CardRow
+
+    configure(debug=False, debug_dir=tmp_path)
+    sight = reward_steps.Sight(
+        cards=[CardRow(cy=60, top=10, bottom=110, action=None)],
+        frame=np.zeros((300, 200, 3), dtype=np.uint8),
+    )
+
+    reward_steps._keep_the_frame(Context(hwnd=4242), sight)
+
+    assert not list(tmp_path.glob("*.png"))
 
 
 def test_a_page_that_describes_itself_is_claimed_without_scrolling(
