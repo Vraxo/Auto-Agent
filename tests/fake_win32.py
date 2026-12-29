@@ -93,6 +93,7 @@ def install() -> FakeDesktop:
         SW_SHOW=5,
         SW_RESTORE=9,
         SW_MINIMIZE=6,
+        SW_SHOWNORMAL=1,
         MOUSEEVENTF_LEFTDOWN=0x0002,
         MOUSEEVENTF_LEFTUP=0x0004,
         MOUSEEVENTF_WHEEL=0x0800,
@@ -131,6 +132,22 @@ def install() -> FakeDesktop:
         desktop.foreground = hwnd
         return 1
 
+    def show_window(hwnd: int, cmd: int) -> None:
+        """Show, restore or minimize a window: the state the shell would end in.
+
+        A no-op here would let a test drive a reveal that never happens; the fake
+        moves the window the way Windows would, so "revealed" and "still hidden"
+        are answers the test earned.
+        """
+        window: Any = desktop if hwnd == desktop.hwnd else desktop.windows.get(hwnd)
+        if window is None:
+            return
+        if cmd in (win32con.SW_SHOW, win32con.SW_SHOWNORMAL, win32con.SW_RESTORE):
+            window.visible = True
+            window.iconic = False
+        elif cmd == win32con.SW_MINIMIZE:
+            window.iconic = True
+
     win32gui = _module("win32gui")
     _bind(
         win32gui,
@@ -139,7 +156,7 @@ def install() -> FakeDesktop:
         IsIconic=lambda hwnd: bool(desktop.look(hwnd) and desktop.look(hwnd)[4]),
         GetForegroundWindow=lambda: desktop.foreground,
         SetForegroundWindow=set_foreground,
-        ShowWindow=lambda hwnd, cmd: None,
+        ShowWindow=show_window,
         GetWindowText=window_text,
         GetClientRect=client_rect,
         ClientToScreen=client_to_screen,

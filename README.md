@@ -503,7 +503,8 @@ Frequent causes and fixes:
 | the chat row "has no \"open\" button" | the row publishes buttons, but not that one — the message names them | pass the real label with `--chat-button "…"`, or click the row itself with `--chat-click row`. A row that publishes *no* buttons is not an error: the step clicks the pill where the app draws it |
 | the wrong account opens | the account list is read top to bottom; the click lands on the row, not on a stored "account 1" | pick the row explicitly with `--account N` (the step log says `Selected account 1 of 3`, with the coordinates under `-v`). With `--debug` you also get `debug/*_account_rows.png` — the region with every detected row numbered — and `*account_roi*.png` when the step fails |
 | "neither the passcode screen nor the main UI was recognized" | the window shows something the detectors do not know: an update dialog, a light theme, a redesigned layout, or a stale template | leave Telegram open and run `tg-launcher --doctor`: the *window state* line says whether the window looks like the passcode screen, the main UI, or neither; rerun with `--debug` to save the frame (`debug/*unlock-unknown.png`) and log its UIA tree, then recapture the templates or adjust `LockScreenStyle` |
-| "could not bring it to the foreground" | window is hung or on another virtual desktop | move it to the current desktop / restart Telegram |
+| "its window is out of reach (cloaked by the shell: another virtual desktop …)" | the window lives on another virtual desktop, so Windows refuses to show, focus **or** screenshot it — a *cloaked* window is not merely behind another one | switch to the desktop Telegram is on (or drag it over) and rerun; the run asks the app to surface itself first, which is enough when the window is only in the tray |
+| "could not bring it to the foreground" | the window is behind another and refuses the foreground call | rerun; the step briefly taps Alt and retries three times. If it persists, another app is stealing focus |
 | clicks land a few pixels off | process not DPI aware | run `tg-launcher --doctor` and report the DPI line |
 
 ## Development
@@ -562,6 +563,10 @@ Windows, on Python 3.10 and 3.12.
   recapturing the two template assets.
 * The tool types into the foreground window, so do not use the mouse/keyboard while
   it runs.
+* It cannot follow an app onto another **virtual desktop**: Windows cloaks such a
+  window, and a cloaked window cannot be shown, focused or screenshotted from another
+  process. The run asks the app to surface itself once (which covers the tray case),
+  then says which desktop the window is on instead of pretending to have found it.
 * Chat lookup needs the app's accessibility tree; an app that publishes no control
   names cannot be searched this way (run `--list-chats` to check). The default
   chat name is Telegram-specific; use `--chat`/`TG_CHAT` for anything else.

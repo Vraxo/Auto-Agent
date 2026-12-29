@@ -106,6 +106,29 @@ def _start_launcher(spec: AppSpec) -> bool:
     return True
 
 
+def _reawaken(spec: AppSpec, timeout: float) -> int | None:
+    """Ask a running app to show its window, and wait for one that is usable.
+
+    Re-running the launcher is the only lever a second process has over a window
+    it cannot see: single-instance apps (Telegram, Slack, …) treat it as "the user
+    wants me" and surface the existing window. The window that comes back is then
+    waited for on the *usable* test, not merely for existing.
+    """
+    log.debug("asking %s to bring its window back", spec.launcher_name)
+    if not _start_launcher(spec):
+        return None
+
+    def ready() -> int | None:
+        candidate, _hidden = _locate_window(spec)
+        if candidate is None:
+            return None
+        if is_usable(candidate):
+            return candidate
+        return candidate if reveal_window(candidate, timeout=0.0) else None
+
+    return wait_for_window(ready, timeout=timeout)
+
+
 def ensure_app_ready(
     spec: AppSpec, timeout: float | None = None, dry_run: bool = False
 ) -> Context | None:
@@ -142,12 +165,30 @@ def ensure_app_ready(
             if reveal_window(hwnd):
                 log.debug("revealed %s window from hidden/minimized state", spec.launcher_name)
             else:
-                log.error(
-                    "could not reveal %s window (%s); try restoring it manually",
+                # A hidden or minimized window usually comes back on its own. A
+                # *cloaked* one does not: the shell cloaks a window that lives on
+                # another virtual desktop, and nothing this process does reaches
+                # it. Re-activating the app is what does — a single-instance app
+                # answers by bringing its window to the desktop in front of the
+                # user, which is the difference between a run that works and one
+                # that asks them to fix it by hand.
+                log.debug(
+                    "%s window is not usable yet (%s)",
                     spec.launcher_name,
-                    window_status(hwnd),
+                    window_status(hwnd, foreground=False),
                 )
-                return None
+                recovered = _reawaken(spec, timeout)
+                if recovered is None:
+                    log.error(
+                        "%s is running, but its window stayed out of reach (%s); "
+                        "switch to the desktop it is on, or restore it from the tray, "
+                        "then run again",
+                        spec.launcher_name,
+                        window_status(hwnd, foreground=False),
+                    )
+                    return None
+                hwnd = recovered
+                log.debug("%s window came back after re-activating the app", spec.launcher_name)
     else:
         if not _start_launcher(spec):
             return None
@@ -162,12 +203,26 @@ def ensure_app_ready(
             return None
 
     if not focus_window(hwnd):
-        log.error(
-            "found %s, but could not bring it to the foreground (%s)",
-            spec.launcher_name,
-            window_status(hwnd),
-        )
-        return None
+        # Not merely behind another window: unusable. A window the shell cloaked
+        # cannot be focused by anyone, and asking the app to surface itself is the
+        # one lever left — the same second chance a hidden window gets.
+        if is_usable(hwnd):
+            log.error(
+                "found %s, but could not bring it to the foreground (%s)",
+                spec.launcher_name,
+                window_status(hwnd),
+            )
+            return None
+        recovered = _reawaken(spec, timeout)
+        if recovered is None or not focus_window(recovered):
+            log.error(
+                "found %s, but its window is out of reach (%s); switch to the desktop "
+                "it is on, or restore it from the tray, then run again",
+                spec.launcher_name,
+                window_status(hwnd, foreground=False),
+            )
+            return None
+        hwnd = recovered
     if not is_usable(hwnd):
         log.error("%s window is not usable (%s)", spec.launcher_name, window_status(hwnd))
         return None

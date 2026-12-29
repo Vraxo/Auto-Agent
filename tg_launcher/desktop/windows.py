@@ -26,6 +26,19 @@ log = logging.getLogger(__name__)
 
 _DWMWA_CLOAKED = 14
 
+#: What ``DwmGetWindowAttribute`` reports about a cloak. A cloaked window exists
+#: and can be enumerated, but is not composited — so it cannot be shown or
+#: screenshotted, and every "found the window" test that ignores this lies.
+CLOAK_APP = 0x1
+CLOAK_SHELL = 0x2
+CLOAK_INHERITED = 0x4
+
+#: How long a reveal gets, how long one gets when something else is waiting on it,
+#: and how often it is retried inside that budget.
+REVEAL_TIMEOUT = 1.5
+REVEAL_QUICK = 0.5
+REVEAL_POLL = 0.15
+
 #: ``ctypes.windll`` only exists on Windows; typing stubs disagree across platforms.
 _windll: Any = getattr(ctypes, "windll", None)
 
@@ -38,8 +51,8 @@ def is_hung(hwnd: int) -> bool:
         return False
 
 
-def is_cloaked(hwnd: int) -> bool:
-    """True if DWM has cloaked the window (present but not composited)."""
+def cloak_state(hwnd: int) -> int:
+    """The DWM cloak flags for a window, ``0`` when it is on screen and composited."""
     try:
         cloaked = ctypes.c_int(0)
         hr = _windll.dwmapi.DwmGetWindowAttribute(
@@ -48,9 +61,34 @@ def is_cloaked(hwnd: int) -> bool:
             ctypes.byref(cloaked),
             ctypes.sizeof(cloaked),
         )
-        return hr == 0 and cloaked.value != 0
+        return int(cloaked.value) if hr == 0 else 0
     except Exception:
-        return False
+        return 0
+
+
+def cloak_reason(hwnd: int) -> str | None:
+    """Why a window is cloaked, in words that name the cause, or ``None``.
+
+    The distinction matters to whoever has to fix it: a window the *shell* cloaked
+    is on another virtual desktop (or held back by Windows), and nothing this
+    process does will show it — while a window the *app* cloaked is the app's own
+    doing and usually clears by itself.
+    """
+    state = cloak_state(hwnd)
+    if not state:
+        return None
+    if state & CLOAK_SHELL:
+        return "cloaked by the shell: another virtual desktop, or hidden by Windows"
+    if state & CLOAK_APP:
+        return "cloaked by the app itself"
+    if state & CLOAK_INHERITED:
+        return "cloaked along with the window that owns it"
+    return f"cloaked (0x{state:x})"
+
+
+def is_cloaked(hwnd: int) -> bool:
+    """True if DWM has cloaked the window (present but not composited)."""
+    return bool(cloak_state(hwnd))
 
 
 def is_foreground(hwnd: int) -> bool:
@@ -88,8 +126,13 @@ def get_client_size(hwnd: int) -> tuple[int, int]:
     return int(width), int(height)
 
 
-def window_status(hwnd: int) -> str:
-    """Human-readable summary of why a window is or is not usable."""
+def window_status(hwnd: int, *, foreground: bool = True) -> str:
+    """Human-readable summary of why a window is or is not usable.
+
+    ``foreground=False`` leaves the foreground check out, for the places where a
+    window is being judged *before* anything has tried to focus it: reporting
+    "not foreground" there states a fact that is not a defect and reads like one.
+    """
     flags: list[str] = []
     try:
         if not win32gui.IsWindow(hwnd):
@@ -98,11 +141,12 @@ def window_status(hwnd: int) -> str:
             flags.append("hidden")
         if win32gui.IsIconic(hwnd):
             flags.append("minimized")
-        if is_cloaked(hwnd):
-            flags.append("cloaked")
+        cloaked = cloak_reason(hwnd)
+        if cloaked is not None:
+            flags.append(cloaked)
         if is_hung(hwnd):
             flags.append("not responding")
-        if not is_foreground(hwnd):
+        if foreground and not is_foreground(hwnd):
             flags.append("not foreground")
     except Exception as exc:
         return f"error: {exc}"
@@ -235,22 +279,35 @@ def wait_for_window(
     return None
 
 
-def reveal_window(hwnd: int) -> bool:
-    """Make a hidden or minimized window visible again (e.g. minimized to tray).
+def reveal_window(hwnd: int, *, timeout: float | None = None) -> bool:
+    """Make a hidden or minimized window usable again (e.g. minimized to tray).
 
-    Returns True only if the window is actually *usable* afterwards (visible,
-    restored, not cloaked, not hung) — a window that flips ``IsWindowVisible``
-    but is hung or cloaked still counts as failure.
+    One pass is not enough. A window that has just been restored, or one the shell
+    is still waking up, is visible-but-unusable for a moment, and a reveal that
+    looked once turned that moment into a failed run ("cloaked, not foreground"
+    before the run had even started). So the show/restore pair is retried until
+    the window is *usable* or the budget runs out.
+
+    Returns True only if the window is usable afterwards: visible, restored, not
+    cloaked, not hung. A window the shell cloaked because it belongs to another
+    virtual desktop stays unusable whatever is tried here — that is reported, not
+    papered over.
     """
     if not win32gui.IsWindow(hwnd):
         return False
-    if not win32gui.IsWindowVisible(hwnd):
-        win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
-        time.sleep(0.15)
-    if win32gui.IsIconic(hwnd):
-        win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-        time.sleep(0.15)
-    return is_usable(hwnd)
+    budget = REVEAL_TIMEOUT if timeout is None else timeout
+    deadline = time.monotonic() + max(0.0, budget)
+    while True:
+        if not win32gui.IsWindowVisible(hwnd):
+            win32gui.ShowWindow(hwnd, win32con.SW_SHOWNORMAL)
+        elif win32gui.IsIconic(hwnd):
+            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+        if is_usable(hwnd):
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(REVEAL_POLL, remaining))
 
 
 def focus_window(hwnd: int) -> bool:
@@ -264,7 +321,7 @@ def focus_window(hwnd: int) -> bool:
     Returns True only if the window is genuinely usable and in the foreground
     afterwards; refuses to report success for a hung or cloaked window.
     """
-    if not reveal_window(hwnd):
+    if not reveal_window(hwnd, timeout=REVEAL_QUICK):
         return False
 
     for _ in range(3):

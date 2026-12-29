@@ -172,17 +172,51 @@ def test_ensure_app_ready_reports_launch_state(desktop, monkeypatch) -> None:
     assert started == ["Telegram"]
 
 
-def test_ensure_app_ready_fails_for_unusable_window(desktop, monkeypatch) -> None:
+def test_a_tray_hidden_window_is_revealed_and_the_run_goes_on(desktop, monkeypatch) -> None:
+    """Minimized to the tray is a state, not a failure: show it and carry on."""
     workflow_module = importlib.import_module("tg_launcher.launch.workflow")
+    windows = importlib.import_module("tg_launcher.desktop.windows")
     monkeypatch.setattr(workflow_module, "is_running", lambda executable: True)
     monkeypatch.setattr(workflow_module, "get_pids", lambda executable, **kwargs: {desktop.pid})
-    desktop.visible = False  # a tray-hidden window that cannot be revealed
+    monkeypatch.setattr(windows, "REVEAL_POLL", 0.0)
+    desktop.visible = False  # hidden in the tray, reopenable
+
+    ctx = workflow_module.ensure_app_ready(
+        workflow_module.AppSpec(executable="Telegram.exe", launcher_name="Telegram"),
+        timeout=1.0,
+    )
+
+    assert ctx is not None
+    assert desktop.visible  # it was brought back, not left in the tray
+
+
+def test_a_cloaked_window_says_why_and_what_to_do(desktop, monkeypatch, caplog) -> None:
+    """A window on another virtual desktop cannot be reached; say so plainly.
+
+    This is the run that used to die with "could not reveal Telegram window
+    (cloaked, not foreground)" — a string that states a symptom, blames the
+    foreground check the bootstrap had not attempted yet, and tells nobody that
+    the app is simply on another desktop.
+    """
+    workflow_module = importlib.import_module("tg_launcher.launch.workflow")
+    windows = importlib.import_module("tg_launcher.desktop.windows")
+    monkeypatch.setattr(workflow_module, "is_running", lambda executable: True)
+    monkeypatch.setattr(workflow_module, "get_pids", lambda executable, **kwargs: {desktop.pid})
+    monkeypatch.setattr(windows, "cloak_state", lambda hwnd: windows.CLOAK_SHELL)
+    monkeypatch.setattr(windows, "REVEAL_POLL", 0.0)
+    monkeypatch.setattr(workflow_module, "_start_launcher", lambda spec: True)
+    caplog.set_level("DEBUG", logger="tg_launcher.launch.workflow")
 
     ctx = workflow_module.ensure_app_ready(
         workflow_module.AppSpec(executable="Telegram.exe", launcher_name="Telegram"),
         timeout=0.2,
     )
+
     assert ctx is None
+    assert "another virtual desktop" in caplog.text
+    assert "switch to the desktop it is on" in caplog.text
+    # The app was asked to bring its window back before giving up.
+    assert "asking Telegram to bring its window back" in caplog.text
 
 
 def test_dry_run_performs_no_clicks(desktop, monkeypatch) -> None:
