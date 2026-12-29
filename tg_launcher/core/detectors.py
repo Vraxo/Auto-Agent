@@ -314,7 +314,7 @@ def row_background(row: np.ndarray, *, fraction: float = 0.5) -> np.ndarray:
     left = row[:, : max(1, int(row.shape[1] * fraction))].reshape(-1, row.shape[2])
     packed = _packed(left)
     colours, counts = np.unique(packed, return_counts=True)
-    mode = int(colours[int(counts.argmax())])
+    mode = int(colours[int(np.argmax(counts))])
     return np.array([(mode >> 16) & 0xFF, (mode >> 8) & 0xFF, mode & 0xFF], dtype=row.dtype)
 
 

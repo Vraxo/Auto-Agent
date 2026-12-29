@@ -295,9 +295,8 @@ def test_the_page_is_watched_while_it_is_scrolled(desktop, monkeypatch) -> None:
     _settle(monkeypatch)
     _show(monkeypatch, _page_that_answers_scrolling(state, claimable=(0,)))
     made = []
-    real = reward_steps.FrameStream
 
-    class Recorded(real):
+    class Recorded(reward_steps.FrameStream):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             made.append(self)

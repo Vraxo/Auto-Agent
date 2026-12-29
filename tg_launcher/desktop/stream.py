@@ -46,8 +46,12 @@ class Frame:
 
     hwnd: int
     image: np.ndarray
-    #: ``time.monotonic()`` when the grab happened, so frames can be asked for by
-    #: time ("everything since this click").
+    #: ``time.monotonic()`` when the grab *began*, so frames can be asked for by
+    #: time ("everything since this click"). Taken before the pixels are read on
+    #: purpose: a grab that was already in flight when the wheel turned shows the
+    #: screen from before it, and a frame stamped after its own pixels would claim
+    #: to be newer than what it shows — exactly the mistake ``since`` exists to
+    #: prevent.
     at: float
 
 
@@ -154,7 +158,7 @@ class FrameStream:
                     self._misses += 1
                 else:
                     if image.size:
-                        self._frames.append(Frame(self.hwnd, image, time.monotonic()))
+                        self._frames.append(Frame(self.hwnd, image, started))
                     self._grabs += 1
                 self._condition.notify_all()
             spent = time.monotonic() - started

@@ -48,6 +48,33 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Fixed
 
+* **A frame could claim to be newer than the picture it showed.** A frame was
+  timestamped when its grab *finished*, so a grab already in flight when the wheel
+  turned — showing the page from before the scroll — carried a time after it, which is
+  precisely the frame `since` exists to keep out. The timestamp is now taken when the
+  grab begins, which makes "a frame from at or after this moment" true by construction
+  rather than by luck: a grab that started before the action cannot describe it. The
+  tests that hunt for that race used to fail intermittently on a busy machine (one run in
+  ten here, and on CI's slower runners) because it was a window of milliseconds; now
+  there is no window.
+* **The tests' own timing was the flakiest thing in the suite.** Four stream tests
+  failed on the CI's two-core runners and on Windows while passing on a fast machine:
+  they grabbed frames with no interval at all (a busy loop that starves the thread
+  asserting on it), they assumed a buffer window of two frames while asking for one
+  twenty wide, and they compared the frame a wait returned *by identity* with the newest
+  one — which another frame can land between. The grabbing test stream now ticks at
+  2 ms, the buffer test asks for the window it actually measures (and waits for the
+  grabs it expects instead of spinning), and "the newest frame" is checked as what it
+  means — a frame it really took, fresh at the end of the wait. Run again and again, on
+  one core as well as on all of them, the file now passes every time.
+* **`mypy` checks `tests/` too, and four test files did not pass it.** The CI's lint job
+  runs `mypy` with no argument, so the module list comes from the config — which
+  includes the tests, while the habit here was `mypy tg_launcher`. The fake window
+  manager indexed an optional, a fake page built a colour as a variable-length tuple, a
+  stream test declared a colour as `int | None` through a key nothing read, and a test
+  subclassed a variable rather than the class. All four are written the way the type
+  checker wants them, and `np.argmax` is now called as a function, which every numpy
+  stub version accepts.
 * **A page that was still drawing was taken for a page with nothing left to claim.**
   The rewards step asked once whether any card offered a button, and a web view draws
   its cards' rows before it draws their buttons — so a live run answered

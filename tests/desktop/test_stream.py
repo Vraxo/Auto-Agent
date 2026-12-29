@@ -2,10 +2,13 @@
 
 The fake grabber hands out scripted frames, so the stream can be tested for what
 it is — a ring buffer, a still detector and a change detector — without a window,
-a thread race, or a wall-clock sleep that makes the suite slow.
+without racing the thread that does the grabbing, and without a sleep long enough to
+make the suite slow.
 """
 
 from __future__ import annotations
+
+import time
 
 import numpy as np
 
@@ -29,7 +32,10 @@ def _scripted(*images, repeat_last: bool = True):
 
 
 def _a_stream(**kwargs) -> frames.FrameStream:
-    kwargs.setdefault("interval", 0.0)
+    # A short interval rather than none: the grabbing thread has to yield the
+    # interpreter, or on a two-core runner it starves the test that is watching it
+    # and the frame the test waits for arrives after its deadline.
+    kwargs.setdefault("interval", 0.002)
     return frames.FrameStream(4242, **kwargs)
 
 
@@ -56,12 +62,12 @@ def test_it_keeps_the_frames_it_has_seen() -> None:
 
 
 def test_without_a_stream_the_buffer_keeps_only_the_last_minute_of_screen() -> None:
+    """Twenty milliseconds of screen at one grab per fifty is two frames, no more."""
     grab = _scripted(_frame(0), _frame(1), _frame(2), _frame(3), _frame(4))
-    with _a_stream(grab=grab, interval=0.0, keep=0.02) as stream:
-        for _ in range(50):
-            if stream.grabs >= 5:
-                break
-        assert len(stream.frames()) <= 2  # keep/interval, floored at two
+    with _a_stream(grab=grab, interval=0.05, keep=0.02) as stream:
+        assert _wait(stream, lambda: stream.grabs >= 5)
+        # keep/interval is under one frame, floored at two.
+        assert len(stream.frames()) == 2
 
 
 def test_a_window_that_shows_nothing_is_not_an_error() -> None:
@@ -106,9 +112,18 @@ def test_waiting_for_stillness_gives_up_with_the_newest_frame() -> None:
         return _frame((pattern["n"] * 37) % 255)
 
     with _a_stream(grab=always_moving) as stream:
+        started = time.monotonic()
         newest = stream.wait_until_still(limit=0.05)
-        assert newest is not None
-        assert newest is stream.latest()
+        spent = time.monotonic() - started
+
+    # It waited out the limit instead of calling the first pair still.
+    assert spent >= 0.05
+    # What it returned is a frame it actually took ...
+    assert newest is not None
+    assert any(frame is newest for frame in stream.frames())
+    # ... from the end of the wait, not from the start of it.
+    age = stream.age()
+    assert age is not None and age < 0.2
 
 
 def test_it_notices_the_screen_change_a_click_made() -> None:
@@ -151,7 +166,7 @@ def test_a_frame_from_before_the_wheel_is_not_read_as_a_still_page() -> None:
     frame arrived shows the page from before the scroll, and "it did not move"
     concluded from it is simply wrong.
     """
-    state = {"colour": 20, "turned": None}
+    state = {"colour": 20}
 
     def grab(hwnd: int) -> np.ndarray:
         return _frame(state["colour"])
@@ -159,9 +174,6 @@ def test_a_frame_from_before_the_wheel_is_not_read_as_a_still_page() -> None:
     with _a_stream(grab=grab) as stream:
         assert _wait(stream, lambda: stream.latest()) is not None
         state["colour"] = 160
-        state["turned"] = 0.0
-        import time
-
         since = time.monotonic()
         still = stream.wait_until_still(since=since, limit=1.0)
         assert still is not None
@@ -171,8 +183,6 @@ def test_a_frame_from_before_the_wheel_is_not_read_as_a_still_page() -> None:
 
 def test_waiting_for_stillness_without_a_new_frame_says_so() -> None:
     """A window that stopped painting cannot vouch for the page: no frame, no answer."""
-    import time
-
     with _a_stream(grab=_scripted(_frame(30))) as stream:
         assert _wait(stream, lambda: stream.latest()) is not None
         later = time.monotonic() + 0.5  # a moment no frame has reached yet
@@ -191,8 +201,6 @@ def test_the_thread_stops_when_the_block_ends() -> None:
 
 def _wait(stream: frames.FrameStream, condition, timeout: float = 2.0):
     """Spin the stream's own thread forward until ``condition`` holds."""
-    import time
-
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         value = condition()
