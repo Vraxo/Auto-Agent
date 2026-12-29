@@ -4,7 +4,11 @@ The page is a web view and the rewards sit below the fold, so the step scrolls t
 way a person would: back to the top first (so "the first card" really is the first
 one), then one nudge at a time, looking after each until the top card is on screen
 whole. It never counts pixels or assumes a page height — what the frame shows is
-the only input.
+the only input. The page is asked to move in a fixed order — the wheel at one point
+at a time, then a whole notch at a time, then the arrow keys — and each way of asking
+is given up on only once a whole round of it has changed nothing: a web view can take
+the wheel for itself over a chart or a canvas and drop every turn there, which looks
+exactly like a page that will not scroll.
 
 Once there, the daily reward — the list's first card — gets pressed if it draws a
 button, and the step looks again to see whether the card stopped offering it. A card
@@ -26,7 +30,7 @@ import numpy as np
 
 from tg_launcher.core.config import get_settings
 from tg_launcher.core.runner import Context, Step, StepResult
-from tg_launcher.desktop.interaction import click_at_client, scroll_at_client
+from tg_launcher.desktop.interaction import click_at_client, key_scroll_at_page, scroll_at_client
 from tg_launcher.desktop.stream import FrameStream, moved
 from tg_launcher.rewards import tree
 from tg_launcher.rewards.page import CardRow, find_cards
@@ -52,6 +56,18 @@ MAX_SCROLL_NOTCHES = 2.0
 REWIND_NOTCHES = 8
 #: How many nudges to spend finding the top before giving up on it.
 REWIND_CHUNKS = 8
+#: How the page is asked to move, in the order it is asked, as ``(channel, notches)``.
+#: First the wheel at every point, then the same wheel with a bigger step (some web
+#: views round a fraction of a notch away instead of scrolling by it), then the arrow
+#: keys (a page can take the wheel for itself — a chart, a canvas, a handler calling
+#: ``preventDefault``). A way of asking is only given up on once its whole round has
+#: changed nothing, and the hunt only gives up when the last round has.
+LADDER = (
+    ("wheel", SCROLL_NOTCHES),
+    ("wheel", MAX_SCROLL_NOTCHES / 2),
+    ("keys", SCROLL_NOTCHES),
+    ("keys", SCROLL_NOTCHES * 2),
+)
 #: Seconds between looks while waiting for a scroll to stop.
 SETTLE_STEP = 0.06
 #: How long a scroll gets to stop moving before it is read as finished.
@@ -74,9 +90,12 @@ CLAIM_WAIT_CAP = 8.0
 WATCH_STEP = 0.2
 #: Seconds to let a page window that is still opening appear before giving up on it.
 PAGE_WINDOW_WAIT = 2.0
-#: Where on the page the wheel is turned, as a share of the client area: over the
-#: content and clear of the tab bar pinned to the bottom.
-WHEEL_AT = (0.5, 0.4)
+#: Where on the page the wheel is turned, as a share of the client area, tried in
+#: turn: over the content first, then higher and lower, all of them clear of the tab
+#: bar pinned to the bottom. A point is not a detail — a web view can take the wheel
+#: for itself over a chart, a carousel or a canvas, and then every turn at that point
+#: changes nothing at all, which reads exactly like a page that will not scroll.
+WHEEL_AT = ((0.5, 0.6), (0.5, 0.4), (0.5, 0.78), (0.3, 0.5))
 
 
 @dataclass(frozen=True)
@@ -125,7 +144,10 @@ def _look(ctx: Context) -> Sight | None:
     except Exception as exc:  # a window that closed mid-run, a capture that failed
         log.debug("could not read the page's pixels: %s", exc)
         return None
-    if frame is None:
+    if frame is None or not frame.size:
+        # A grab that came back empty is not a look at anything: a window that is
+        # covered, minimised or gone reports this, and calling it "a page with no
+        # cards" would blame the page for the window.
         return None
     return Sight(cards=find_cards(frame), frame=frame)
 
@@ -219,9 +241,14 @@ def _window_title(hwnd: int) -> str:
         return ""
 
 
-def _wheel_point(sight: Sight) -> tuple[int, int]:
-    """A point over the page's content, from what the frame measured."""
-    return round(sight.width * WHEEL_AT[0]), round(sight.height * WHEEL_AT[1])
+def _wheel_point(sight: Sight, attempt: int = 0) -> tuple[int, int]:
+    """A point over the page's content, from what the frame measured.
+
+    ``attempt`` picks which of the points to use, so a point that swallows the wheel
+    is left behind rather than insisted on.
+    """
+    share = WHEEL_AT[attempt % len(WHEEL_AT)]
+    return round(sight.width * share[0]), round(sight.height * share[1])
 
 
 def _page_windows(ctx: Context) -> list[WindowInfo]:
@@ -246,62 +273,124 @@ def _page_windows(ctx: Context) -> list[WindowInfo]:
     return [*others, WindowInfo(ctx.hwnd, "", 0, 0)]
 
 
+@dataclass
+class _Turning:
+    """Moving the page, by whatever it turns out to answer to.
+
+    The ladder above is climbed one rung per round of tries: a wheel point that
+    changes nothing is left behind for the next, a step too small to register is
+    doubled, and the keyboard is tried when the wheel has run out of answers. Only
+    when the last rung has changed nothing is the page called unscrollable.
+    """
+
+    ctx: Context
+    rung: int = 0
+
+    @property
+    def channel(self) -> str:
+        return LADDER[min(self.rung, len(LADDER) - 1)][0]
+
+    @property
+    def size(self) -> float:
+        return LADDER[min(self.rung, len(LADDER) - 1)][1]
+
+    def turn(self, sight: Sight, spot: int, *, down: bool = True) -> None:
+        """Ask the page to move by one rung's worth, in the given direction."""
+        if self.channel == "keys":
+            key_scroll_at_page(self.ctx, -self.size if down else self.size)
+            return
+        point = _wheel_point(sight, spot)
+        scroll_at_client(self.ctx, point[0], point[1], -self.size if down else self.size)
+
+    def climb(self) -> bool:
+        """Give up on this rung; false when there is nothing left to try."""
+        self.rung += 1
+        if self.rung >= len(LADDER):
+            self.rung = len(LADDER) - 1
+            return False
+        if self.channel == "keys":
+            # Worth saying in the normal log: it is the difference between a page that
+            # scrolls and one that does not, and it is invisible otherwise.
+            log.info("the wheel did not move the page; scrolling it with the arrow keys")
+        else:
+            log.debug("nothing moved; asking the page again as %g notches", self.size)
+        return True
+
+
 def _scroll_to_rewards(
     ctx: Context, timeout: float, stream: FrameStream | None = None
-) -> tuple[Sight | None, int, int]:
+) -> tuple[Sight | None, int, int, bool]:
     """Scroll the page until its first card is on screen.
 
-    Returns the sight, the number of scrolls it took and the most cards seen at
-    once, so a failure can say what the page actually looked like.
+    Returns the sight, the scrolls it took, the most cards seen at once, and whether
+    the page ever moved *downwards* — so a failure can tell "no cards on this page"
+    from "this page will not scroll down", which are different problems with
+    different answers. Moving up does not count: a page already at its top does not
+    move up either, and a page that will not go down has not been looked at below the
+    fold no matter how far back it was wound.
     """
     sight = _settle(ctx, None, stream)
     if sight is None:
-        return None, 0, 0
+        return None, 0, 0, False
 
-    point = _wheel_point(sight)
-    # Back to the top: the list's first card is only "the first" from up there.
-    # Wheel until the page stops moving — a page still rendering and a page at its
-    # top look the same, and both mean "nothing more to gain here".
-    for _ in range(REWIND_CHUNKS):
+    # Back to the top: the list's first card is only "the first" from up there. Only
+    # the wheel is tried here, and only to wind back: a page already at its top does
+    # not move up either, so a wheel that changes nothing in this direction is not
+    # evidence of anything. The down phase does the diagnosing.
+    quiet = 0
+    for attempt in range(REWIND_CHUNKS):
+        point = _wheel_point(sight, attempt)
         scroll_at_client(ctx, point[0], point[1], REWIND_NOTCHES)
         after = _settle(ctx, sight, stream, since=time.monotonic())
         if after is None or not moved(sight.frame, after.frame):
-            sight = after or sight
-            break
+            quiet += 1
+            if quiet >= len(WHEEL_AT):
+                break
+            continue
+        quiet = 0
         sight = after
-        point = _wheel_point(after)
 
     # Then down a fraction of a notch at a time, waiting for the page to stop
     # between looks: a quarter notch moves a fraction of a card, so the first look
     # that shows any card still shows the *first* card. Whole notches, two at a
     # time, can carry a card right past the frame between two looks — and then the
     # top of the list looks exactly like a list whose first card is simply gone.
+    turning = _Turning(ctx)
     deadline = time.monotonic() + timeout
     scrolls = 0
     most_seen = 0
-    step = SCROLL_NOTCHES
+    descended = False
+    spot = 0
     while True:
-        if sight is not None:
-            most_seen = max(most_seen, len(sight.cards))
-            if sight.settled:
-                log.debug(
-                    "the reward list is in view after %d scrolls (%d cards)",
-                    scrolls,
-                    len(sight.cards),
-                )
-                return sight, scrolls, most_seen
+        most_seen = max(most_seen, len(sight.cards))
+        if sight.settled:
+            log.debug(
+                "the reward list is in view after %d scrolls, %g notches at a time (%d cards)",
+                scrolls,
+                turning.size,
+                len(sight.cards),
+            )
+            return sight, scrolls, most_seen, descended
         if time.monotonic() >= deadline:
-            return None, scrolls, most_seen
-        scroll_at_client(ctx, point[0], point[1], -step)
+            # The sight just looked at above was the last one there was time for.
+            return None, scrolls, most_seen, descended
+        channel = turning.channel
+        turning.turn(sight, spot)
         scrolls += 1
         after = _settle(ctx, sight, stream, since=time.monotonic())
-        if sight is not None and after is not None and not moved(sight.frame, after.frame):
-            # The wheel turned and the page did not: some web views round a
-            # fraction of a notch away instead of scrolling by it. Ask for more —
-            # a bigger step is a risk, a page that never moves is a certainty.
-            step = min(step * 2, MAX_SCROLL_NOTCHES)
-            log.debug("the page did not move; turning the wheel %g notches at a time", step)
-        sight = after or sight
+        if after is None or not moved(sight.frame, after.frame):
+            # The page did not move: the next point, then the next rung of the
+            # ladder. Doing nothing at all is worse than a bigger step, and a page
+            # that never moves is a certainty rather than a risk.
+            spot += 1
+            if spot >= (len(WHEEL_AT) if channel == "wheel" else 1):
+                spot = 0
+                if not turning.climb():
+                    return None, scrolls, most_seen, descended
+            continue
+        descended = True
+        spot = 0
+        sight = after
 
 
 @dataclass(frozen=True)
@@ -313,6 +402,8 @@ class Hunt:
     scrolls: int = 0
     most_seen: int = 0
     windows: int = 0
+    #: Whether the page ever moved *down* while it was scrolled at.
+    descended: bool = False
 
     @property
     def found(self) -> bool:
@@ -348,6 +439,7 @@ def _find_page(ctx: Context, timeout: float) -> Hunt:
     tried: list[int] = []
     scrolls = 0
     most_seen = 0
+    descended = False
     while time.monotonic() < deadline:
         candidates = [info for info in _page_windows(ctx) if info.hwnd not in tried]
         if not candidates:
@@ -368,12 +460,13 @@ def _find_page(ctx: Context, timeout: float) -> Hunt:
         # Watch the page while it is scrolled: "it stopped moving" is then a fact
         # about two frames instead of a sleep that hopes the animation is over.
         with FrameStream(hwnd) as stream:
-            sight, attempts, seen = _scroll_to_rewards(page, budget, stream)
+            sight, attempts, seen, went_down = _scroll_to_rewards(page, budget, stream)
         scrolls += attempts
         most_seen = max(most_seen, seen)
+        descended = descended or went_down
         if sight is not None:
-            return Hunt(page, sight, scrolls, most_seen, len(tried))
-    return Hunt(None, None, scrolls, most_seen, len(tried))
+            return Hunt(page, sight, scrolls, most_seen, len(tried), went_down)
+    return Hunt(None, None, scrolls, most_seen, len(tried), descended)
 
 
 def _sentences() -> tuple[str, str]:
@@ -559,6 +652,17 @@ def _claim_described(ctx: Context, found: Described) -> StepResult | None:
 def _unreachable(hunt: Hunt, timeout: float) -> str:
     waited = f"scrolled {hunt.scrolls} times in {timeout:g}s"
     where = f" in {hunt.windows} windows" if hunt.windows > 1 else ""
+    if not hunt.descended and not hunt.scrolls:
+        # Nothing was ever read: the window refused a frame, so there is no page yet.
+        return f"the page could not be read{where} ({waited}; no frame came back at all)"
+    if not hunt.descended:
+        # Two very different problems, and the log should not blur them: a page that
+        # has no cards on it, and a page that will not move down at all.
+        return (
+            f"the page would not scroll down{where} ({waited}; the wheel changed nothing at "
+            f"any of the {len(WHEEL_AT)} points it was turned at, and neither did the arrow "
+            f"keys, so nothing below the fold could be looked at)"
+        )
     if hunt.most_seen:
         return (
             f"the page never brought its first reward into view{where} "

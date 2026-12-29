@@ -48,6 +48,31 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Fixed
 
+* **A page that would not scroll said it had no cards.** The 12:33 run on an account
+  whose mini app opens on its dashboard ended in `skipped … the page never showed a
+  list of rewards in 2 windows (scrolled 119 times in 20s; nothing card-shaped on
+  screen)` — but nothing below the fold had ever been looked at: the wheel was turned
+  at a single point of the window, and if a web view takes the wheel for itself there
+  (a chart, a donut gauge, a canvas) every one of those 119 turns was dropped on the
+  floor. The wheel is now turned at one of four points in turn, and a point that
+  changes nothing is left behind; the pointer is also given `WHEEL_SETTLE` (30 ms) to
+  land, because a wheel sent in the same breath as the move can arrive before the
+  window under the pointer knows it is hovered. The 14:05 run on the same page still
+  reported nothing card-shaped, so the page is now asked to move in a fixed order, a
+  whole round of each before the next: the wheel at four points a quarter notch at a
+  time, the same wheel at a whole notch (some web views round a fraction away instead
+  of scrolling by it), one arrow key, then two. Every rung is small enough that a card
+  cannot cross the frame unseen between two looks. The keyboard is the channel a served
+  page cannot take away — it goes to the focused document, not to whatever is under the
+  pointer — and injected key presses are already proven on these windows: they are what
+  opens Telegram's own menu. The failure now says which of the three problems it hit
+  instead of blaming the cards: `the page would not scroll down (… the wheel changed
+  nothing at any of the 4 points it was turned at, and neither did the arrow keys …)`,
+  `the page never showed a list of rewards` or `the page could not be read`. A grab that
+  comes back with no pixels counts as no look at all, so a covered or minimised window
+  is no longer read as a page without cards. Giving up is also quick now instead of
+  burning the whole reward timeout on a page that is not answering.
+
 * **The step pressed a card that was never a reward, and the run ended with a click it
   could not confirm.** At 11:14 a live run found no button on the daily card — it was
   already taken — so it took the next card that offered one, which on this page is
