@@ -74,13 +74,7 @@ PIXELS_PER_NOTCH = 60
 
 
 def _page_that_travels(
-    state,
-    *,
-    claimable=(0,),
-    cards=4,
-    pixels=PIXELS_PER_NOTCH,
-    whole_notches_only=False,
-    content=None,
+    state, *, claimable=(0,), cards=4, pixels=PIXELS_PER_NOTCH, whole_notches_only=False
 ):
     """A page that scrolls like a web view: nothing rendered until the wheel moves.
 
@@ -90,8 +84,7 @@ def _page_that_travels(
     makes a look taken two notches on land two notches down.
 
     ``whole_notches_only`` models the web views that round a fraction of a notch
-    away instead of scrolling by it, and ``content`` is how far down the page can
-    go before it is at its end.
+    away instead of scrolling by it.
     """
     travel = {"pixels": 0.0, "seen": 0}
 
@@ -101,8 +94,6 @@ def _page_that_travels(
         if whole_notches_only:
             fresh = [notch for notch in fresh if abs(notch) >= 1]
         travel["pixels"] = max(0.0, travel["pixels"] - sum(fresh) * pixels)
-        if content is not None:  # a page that stops at the end of its own content
-            travel["pixels"] = min(travel["pixels"], float(content))
         offset = round(travel["pixels"])
         if not offset:
             return fake_page.loading_frame()
@@ -334,19 +325,25 @@ def test_the_click_lands_on_the_button(desktop, monkeypatch) -> None:
     assert card_top + 75 <= y - ORIGIN[1] <= card_top + 115
 
 
-def test_a_claim_already_taken_moves_on_to_the_next_card(desktop, monkeypatch, caplog) -> None:
+def test_a_claim_already_taken_is_said_rather_than_pressing_another_card(
+    desktop, monkeypatch
+) -> None:
+    """Only the daily reward is pressed. A later card's button is not a claim.
+
+    The real page's fourth card draws an invite button that opens a sheet and stays
+    where it is, so pressing "the next card that offers something" ends the run with a
+    click that could not be confirmed - which is what a live run did at 11:14.
+    """
     state = desktop
     _settle(monkeypatch)
     _show(monkeypatch, _page_that_answers_scrolling(state, claimable=(3,)))
-    caplog.set_level("INFO", logger="tg_launcher.rewards.steps")
 
     result = run()
 
     assert result.ok, result.detail
-    assert result.sentence == "Claimed another reward"
-    assert "on card 4" in result.detail
-    assert "the daily reward was already claimed" in caplog.text.lower()
-    assert len(state.clicks) == 1
+    assert result.sentence == "The daily reward was already claimed"
+    assert "1 other card offers a button" in result.detail
+    assert state.clicks == []
 
 
 def test_a_page_that_draws_its_buttons_late_is_not_called_already_claimed(
@@ -387,7 +384,7 @@ def test_a_page_that_never_offers_anything_is_believed_only_after_watching(
     result = run()
 
     assert result.ok, result.detail
-    assert result.sentence == "Every reward was already claimed"
+    assert result.sentence == "The daily reward was already claimed"
     # The answer says how long the page was given, so a false one is visible.
     assert "watched" in result.detail
     assert desktop.wheels  # it did look at the page, and had to reach it first
@@ -460,10 +457,10 @@ def test_nothing_to_claim_is_only_said_after_scrolling_the_page(
     result = run()
 
     assert result.ok, result.detail
-    assert result.sentence == "Every reward was already claimed"
+    assert result.sentence == "The daily reward was already claimed"
     # Both readers had their say, and both were asked before the answer was given.
     assert "watched" in result.detail
-    assert "the 3 rows the page described offered none either" in result.detail
+    assert "the page described 3 rows" in result.detail
     assert state.wheels  # it looked, rather than deciding from the tree
     assert state.clicks == []
 
@@ -480,58 +477,6 @@ def tree_row(index: int, *, button: bool):
     )
 
 
-#: How tall the fake window is: a list of eight cards is taller than one screen.
-WINDOW_HEIGHT = 500
-
-
-def _content(cards: int) -> int:
-    """How far down the fake list can be scrolled before it ends."""
-    return fake_page.CARD_TOP + cards * fake_page.CARD_PITCH - WINDOW_HEIGHT + 40
-
-
-def test_a_claimable_card_below_the_ones_on_screen_is_found(desktop, monkeypatch) -> None:
-    """The list opens on claimed cards; the one that still offers a button is below.
-
-    This is the real page: the daily reward is its first card, and once it has been
-    taken the screen shows a few claimed cards with nothing to press. An answer
-    taken from that screen alone would be a guess.
-    """
-    state = desktop
-    _settle(monkeypatch)
-    configure(reward_timeout=5.0)  # the walk needs more than a moment
-    _show(
-        monkeypatch,
-        _page_that_travels(state, claimable=(6,), cards=8, content=_content(8)),
-    )
-
-    result = run()
-
-    assert result.ok, result.detail
-    assert result.sentence == "Claimed another reward"
-    assert len(state.clicks) == 1
-    assert any(notches < 0 for notches in state.wheels)
-
-
-def test_nothing_to_claim_is_only_said_once_the_list_has_been_read_to_its_end(
-    desktop, monkeypatch, caplog
-) -> None:
-    state = desktop
-    _settle(monkeypatch)
-    configure(reward_timeout=5.0)  # the walk needs more than a moment
-    caplog.set_level("INFO", logger="tg_launcher.rewards.steps")
-    _show(monkeypatch, _page_that_travels(state, claimable=(), cards=8, content=_content(8)))
-
-    result = run()
-
-    assert result.ok, result.detail
-    assert result.sentence == "Every reward was already claimed"
-    # The answer says where it got to, so a wrong one is visible without -v.
-    assert "read to its end after" in result.detail
-    assert "none of them offering a button" in caplog.text
-    assert "read to its end" in caplog.text
-    assert any(notches < 0 for notches in state.wheels)
-
-
 def test_a_page_with_nothing_left_to_claim_says_so(desktop, monkeypatch) -> None:
     state = desktop
     _settle(monkeypatch)
@@ -540,7 +485,7 @@ def test_a_page_with_nothing_left_to_claim_says_so(desktop, monkeypatch) -> None
     result = run()
 
     assert result.ok, result.detail
-    assert result.sentence == "Every reward was already claimed"
+    assert result.sentence == "The daily reward was already claimed"
     assert state.clicks == []
 
 
@@ -578,8 +523,37 @@ def test_a_click_that_does_not_take_is_a_failure(desktop, monkeypatch) -> None:
     result = run()
 
     assert not result.ok
-    assert "still offers a 75x40 button" in result.detail
-    assert len(state.clicks) == 1
+    # It was pressed again before the click was called dead, and the failure says so.
+    assert "3 times" in result.detail
+    assert "the daily reward still offers a 75x40 button" in result.detail
+    assert len(state.clicks) == 3
+
+
+def test_a_press_the_page_ignored_is_pressed_again(desktop, monkeypatch) -> None:
+    """A button drawn before its handler is wired looks exactly like a missed click.
+
+    The first press is lost; the second one claims. One press and a report of "the
+    card still offers its button" would have called a claimable reward unclaimed.
+    """
+    state = desktop
+    _settle(monkeypatch)
+    lost = {"clicks": 0}
+
+    def frames():
+        # The first press is lost: the page looks exactly as it did before it.
+        return fake_page.page_frame(claimable=() if lost["clicks"] >= 2 else (0,))
+
+    def on_click(_count: int) -> None:
+        lost["clicks"] += 1
+
+    state.on_click = on_click
+    _show(monkeypatch, frames)
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Claimed the daily reward"
+    assert len(state.clicks) == 2
 
 
 def test_a_claim_that_redraws_the_card_is_not_a_failed_click(desktop, monkeypatch) -> None:

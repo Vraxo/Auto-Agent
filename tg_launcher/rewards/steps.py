@@ -6,15 +6,17 @@ one), then one nudge at a time, looking after each until the top card is on scre
 whole. It never counts pixels or assumes a page height — what the frame shows is
 the only input.
 
-Once there, the first card that still draws a button gets pressed, and the step
-looks again to see whether the card stopped offering it. A card that offers
-nothing has been dealt with, which is also how a re-run on the same day knows to
-leave the page alone instead of clicking into a reward somebody already took.
+Once there, the daily reward — the list's first card — gets pressed if it draws a
+button, and the step looks again to see whether the card stopped offering it. A card
+that offers nothing has been dealt with, which is also how a re-run on the same day
+knows to leave the page alone instead of clicking into a reward somebody already took.
+The list's *other* cards are read but never pressed: their buttons are not claims (an
+invite card's opens a sheet and stays where it is), and pressing one ends the run with
+a click it cannot stand behind.
 """
 
 from __future__ import annotations
 
-import itertools
 import logging
 import time
 from dataclasses import dataclass, replace
@@ -70,12 +72,6 @@ CLAIM_WAIT = 3.0
 CLAIM_WAIT_CAP = 8.0
 #: Seconds between looks while the page is given that time.
 WATCH_STEP = 0.2
-#: The biggest wheel turn the list is walked with once it is in view. Bigger than
-#: a hunt's step on purpose: the walk reads every look, and aims each one at half
-#: a row, so it can cross a long list without a row passing between two looks.
-MAX_WALK_NOTCHES = 4.0
-#: Looks that change nothing, at the biggest step, before the list is called ended.
-BOTTOM_LOOKS = 3
 #: Seconds to let a page window that is still opening appear before giving up on it.
 PAGE_WINDOW_WAIT = 2.0
 #: Where on the page the wheel is turned, as a share of the client area: over the
@@ -308,69 +304,6 @@ def _scroll_to_rewards(
         sight = after or sight
 
 
-def _list_pitch(cards: list[CardRow]) -> int:
-    """How far apart the list's rows sit, from the rows on screen."""
-    gaps = itertools.pairwise(cards)
-    steps = [later.top - earlier.top for earlier, later in gaps if later.top > earlier.top]
-    if steps:
-        return min(steps)
-    return cards[0].bottom - cards[0].top if cards else 0
-
-
-def _read_list_to_the_end(page: Context, sight: Sight, budget: float) -> tuple[Sight, int, bool]:
-    """Walk the list to its end, looking for a card that still offers a button.
-
-    "The cards on screen offer nothing" is only an answer once there is nothing
-    below them. On a normal day the daily reward is the first card and the question
-    does not arise, but a list that opens part-way down — or a page whose first rows
-    were claimed hours ago — keeps the claimable card below the fold.
-
-    Each look is aimed at half a row: the wheel's own scale is measured from the
-    rows' travel, so a long list is crossed in a handful of looks while no row can
-    pass between two of them. Returns the last look, the scrolls it spent, and
-    whether the end of the list was reached (the page stopped moving even when the
-    wheel was turned by a screenful).
-    """
-    deadline = time.monotonic() + budget
-    scrolls = 0
-    step = SCROLL_NOTCHES
-    quiet = 0
-    current = sight
-    pitch = _list_pitch(current.cards)
-    while time.monotonic() < deadline:
-        if any(card.action is not None for card in current.cards):
-            return current, scrolls, True
-        if not current.cards:
-            return current, scrolls, False
-        point = _wheel_point(current)
-        anchor = current.cards[0]
-        scroll_at_client(page, point[0], point[1], -step)
-        scrolls += 1
-        after = _settle(page, current, since=time.monotonic())
-        if after is None or not after.cards:
-            return current, scrolls, False
-        if not moved(current.frame, after.frame):
-            # The wheel turned and the page did not: ask for more before believing
-            # that this is the end of the list.
-            quiet += 1
-            if step < MAX_WALK_NOTCHES:
-                step = min(step * 2, MAX_WALK_NOTCHES)
-            elif quiet >= BOTTOM_LOOKS:
-                log.debug("the page stopped moving: that is the end of the list")
-                return current, scrolls, True
-            continue
-        quiet = 0
-        # Aim the next look at half a row, measured from how far the list travelled:
-        # card tops repeat every pitch, so the difference taken modulo the pitch is
-        # the travel even when a card slid off the top between two looks. The
-        # wheel's scale is the page's to decide, not ours to assume.
-        shift = (anchor.top - after.cards[0].top) % pitch if pitch else 0
-        if pitch and shift > 0:
-            step = min(MAX_WALK_NOTCHES, max(SCROLL_NOTCHES, step * (pitch / 2) / shift))
-        current = after
-    return current, scrolls, False
-
-
 @dataclass(frozen=True)
 class Hunt:
     """The page, once found: which window it is in, and what the search cost."""
@@ -443,11 +376,9 @@ def _find_page(ctx: Context, timeout: float) -> Hunt:
     return Hunt(None, None, scrolls, most_seen, len(tried))
 
 
-def _sentences(daily: bool) -> tuple[str, str]:
+def _sentences() -> tuple[str, str]:
     """What to call a claim that was proven, and a press that was only seen."""
-    if daily:
-        return "Claimed the daily reward", "Clicked the daily reward's button"
-    return "Claimed another reward", "Clicked another reward's button"
+    return "Claimed the daily reward", "Clicked the daily reward's button"
 
 
 @dataclass(frozen=True)
@@ -556,37 +487,31 @@ def _claim_described(ctx: Context, found: Described) -> StepResult | None:
     it, and only then is "nothing left to claim" said.
     """
     cards = found.cards
-    index = next((number for number, card in enumerate(cards) if card.action is not None), None)
-    if index is None:
-        log.debug("the page described %d rewards and none of them offered a button", len(cards))
+    if not cards or cards[0].action is None:
+        # Only the daily reward is pressed, and it is the list's first row. The
+        # rows below it draw buttons that claim nothing — an invite card's opens a
+        # sheet and stays put — so they are read, never pressed.
+        log.debug("the page described %d rewards and the first offered no button", len(cards))
         return None
-    action = cards[index].action
-    if action is None:  # the search above only lands on a row that has one
-        return StepResult(False, f"card {index + 1} stopped offering a button while being read")
+    action = cards[0].action
 
     where = (
-        f"the {action.width}x{action.height} button on card {index + 1} "
-        f"at client ({action.cx}, {action.cy})"
+        f"the {action.width}x{action.height} button on card 1 at client ({action.cx}, {action.cy})"
     )
-    daily = index == 0
-    if not daily:
-        log.info("the daily reward was already claimed")
-    claimed, pressed = _sentences(daily)
+    claimed, pressed = _sentences()
 
     if ctx.dry_run:
-        would = (
-            "Dry run: would claim the daily reward"
-            if daily
-            else "Dry run: would claim another reward"
-        )
+        would = "Dry run: would claim the daily reward"
         return StepResult(True, f"dry-run: would click {where}", sentence=would)
 
-    click_at_client(found.page, action.cx, action.cy)
-    ctx.record("rewards", where)
-    log.debug("clicked %s", where)
-
     verdict = "same"
-    for _attempt in range(VERIFY_TRIES):
+    presses = 0
+    again: list[tree.TreeCard] = []
+    for press in range(1, VERIFY_TRIES + 1):
+        presses = press
+        click_at_client(found.page, action.cx, action.cy)
+        ctx.record("rewards", where)
+        log.debug("clicked %s (press %d of %d)", where, press, VERIFY_TRIES)
         time.sleep(VERIFY_DELAY)
         try:
             again = tree.read_cards(found.page.hwnd)
@@ -596,14 +521,20 @@ def _claim_described(ctx: Context, found: Described) -> StepResult | None:
         if not again:
             verdict = "moved"
             break
-        row = _same_described_row(cards[index], again)
+        row = _same_described_row(cards[0], again)
         if row is None:
             verdict = "moved"
             break
         if row.action is None:
             verdict = "gone"
             break
-        log.debug("card %d still offers its button; reading it again", index + 1)
+        action = row.action  # press it where the page says it is now
+        where = (
+            f"the {action.width}x{action.height} button on card 1 "
+            f"at client ({action.cx}, {action.cy})"
+        )
+        if press < VERIFY_TRIES:
+            log.debug("the daily reward still offers its button; pressing it again")
 
     if verdict == "gone":
         return StepResult(
@@ -612,9 +543,12 @@ def _claim_described(ctx: Context, found: Described) -> StepResult | None:
             sentence=claimed,
         )
     if verdict == "same":
-        row = _same_described_row(cards[index], tree.read_cards(found.page.hwnd))
+        row = _same_described_row(cards[0], again)
         offered = f"{row.action.width}x{row.action.height} " if row and row.action else ""
-        return StepResult(False, f"clicked {where}, but that card still offers a {offered}button")
+        times = "" if presses < 2 else f" {presses} times"
+        return StepResult(
+            False, f"clicked {where}{times}, but the daily reward still offers a {offered}button"
+        )
     return StepResult(
         True,
         f"clicked {where}; the page's list changed afterwards, so the click could not be confirmed",
@@ -636,18 +570,17 @@ def _unreachable(hunt: Hunt, timeout: float) -> str:
 
 
 def claim_rewards_step(*, timeout: float | None = None) -> Step:
-    """One reward per run: the first card that still offers a button.
+    """One reward per run: the daily reward, if it still offers a button.
 
-    The daily reward is the page's first card, so it is the one pressed on a
-    normal day. When it has already been taken the step says so and takes the next
-    card that still offers something, because a run that ends at "already done"
-    would stop one card short of what the page clearly still has.
+    The daily reward is the page's first card, so it is the card this step is about.
+    When it has already been taken the step says so — and says what the other cards
+    were offering — rather than pressing one of them: those buttons are not claims,
+    and a press that cannot be confirmed is worse than an honest "already claimed".
     """
 
     def run(ctx: Context) -> StepResult:
         settings = get_settings()
         budget = settings.reward_timeout if timeout is None else timeout
-        began = time.monotonic()
 
         # An app that says what it holds is read, not interpreted: no scrolling, no
         # shapes, no guessing which row is the daily reward. Silence here is not a
@@ -683,92 +616,83 @@ def claim_rewards_step(*, timeout: float | None = None) -> Step:
             sight = _wait_for_offer(page, sight, budget)
 
         cards = sight.cards
-        index = next((number for number, card in enumerate(cards) if card.action is not None), None)
-        scrolls, ended = 0, False
-        if index is None and cards:
-            # Nothing on screen offers a button — which is only an answer once the
-            # list has been read to its end: the claimable card can sit below the
-            # ones on screen, and a run that never scrolled cannot say otherwise.
-            sight, scrolls, ended = _read_list_to_the_end(
-                page, sight, max(0.0, budget - (time.monotonic() - began))
-            )
-            cards = sight.cards
-            index = next(
-                (number for number, card in enumerate(cards) if card.action is not None), None
-            )
-        if index is None:
+        offering = [number for number, card in enumerate(cards) if card.action is not None]
+        if 0 not in offering:
+            # Only the daily reward is pressed. The page's other cards draw buttons
+            # that claim nothing — an invite card's button opens a sheet and stays
+            # where it is — so "the next card that offers something" is a card that
+            # was never a reward, and pressing it ends the run with a click that
+            # could not be confirmed. What the other cards offer is said, not pressed.
             ctx.record("rewards", "none claimable")
             watched = time.monotonic() - started
-            if not cards:
-                evidence = "nothing card-shaped was on screen"
-            elif ended and scrolls:
-                evidence = f"the list was read to its end after {scrolls} scrolls"
-            elif scrolls:
-                evidence = f"the list was still going after {scrolls} scrolls"
-            else:
-                evidence = "the list was already in view"
             detail = (
-                f"{len(cards)} cards on screen and none of them offered a button "
-                f"in the {watched:.1f}s it was watched; {evidence}"
+                f"{len(cards)} cards on screen and the first of them offered no button "
+                f"in the {watched:.1f}s it was watched"
             )
+            if offering:
+                noun = "card offers" if len(offering) == 1 else "cards offer"
+                detail += (
+                    f"; {len(offering)} other {noun} a button, and only the daily reward is pressed"
+                )
             if described_rows:
-                detail += f"; the {described_rows} rows the page described offered none either"
-            # In the normal log too: an answer this one is worth nothing without
-            # the evidence it was reached from.
+                detail += f"; the page described {described_rows} rows"
+            # In the normal log too: an answer like this one is worth nothing
+            # without the evidence it was reached from.
             title = _window_title(page.hwnd)
             log.info(
-                "%d cards%s, none of them offering a button%s; %s",
-                len(cards),
+                "the daily reward offers no button%s; %d cards on screen%s, none pressed",
                 f' in "{title}"' if title else "",
-                f" ({described_rows} rows the page described offered none either)"
-                if described_rows
-                else "",
-                evidence,
+                len(cards),
+                f", {len(offering)} of them offering one" if offering else "",
             )
-            return StepResult(True, detail, sentence="Every reward was already claimed")
+            return StepResult(True, detail, sentence="The daily reward was already claimed")
 
-        action = cards[index].action
+        action = cards[0].action
         if action is None:  # the search above only lands on a card that has one
-            return StepResult(False, f"card {index + 1} stopped offering a button while being read")
+            return StepResult(False, "the daily reward stopped offering its button while read")
         where = (
-            f"the {action.width}x{action.height} button on card {index + 1} "
+            f"the {action.width}x{action.height} button on card 1 "
             f"at client ({action.cx}, {action.cy})"
         )
-        daily = index == 0
-        if not daily:
-            log.info("the daily reward was already claimed")
-
         if ctx.dry_run:
-            would = (
-                "Dry run: would claim the daily reward"
-                if daily
-                else "Dry run: would claim another reward"
+            return StepResult(
+                True,
+                f"dry-run: would click {where}",
+                sentence="Dry run: would claim the daily reward",
             )
-            return StepResult(True, f"dry-run: would click {where}", sentence=would)
 
-        click_at_client(page, action.cx, action.cy)
-        ctx.record("rewards", where)
-        log.debug("clicked %s", where)
-        claimed, pressed = _sentences(daily)
+        claimed, pressed = _sentences()
 
-        # Read the page a few times, and only call the press dead when the same
-        # card keeps offering the same button every time: a card that is still
-        # redrawing looks exactly like one that ignored the click, and this step
-        # has already called a working click a failure once.
+        # Press, and read; and when the card still offers its button, press it
+        # again rather than calling the click dead. A page whose button is drawn
+        # before its handler is wired looks exactly like a click that missed, and
+        # a press that lands while the list is still sliding does too — so the
+        # second attempt aims at where the card is *now*, not where it was read.
+        presses = 0
         verdict = "same"
         seen: Sight | None = sight
         after: Sight | None = sight
-        for attempt in range(VERIFY_TRIES):
+        for attempt, presses in enumerate(range(1, VERIFY_TRIES + 1)):
+            click_at_client(page, action.cx, action.cy)
+            ctx.record("rewards", where)
+            log.debug("clicked %s (press %d of %d)", where, presses, VERIFY_TRIES)
             time.sleep(VERIFY_DELAY)
             after = _settle(page, seen)
             if after is None or not after.cards:
                 break
-            verdict = _pressed_card_after(cards, cards[index], after)
+            verdict = _pressed_card_after(cards, cards[0], after)
             if verdict != "same":
                 break
             seen = after
+            row = next((card for card in after.cards if _same_card(cards[0], card)), None)
+            if row is not None and row.action is not None:
+                action = row.action
+                where = (
+                    f"the {action.width}x{action.height} button on card 1 "
+                    f"at client ({action.cx}, {action.cy})"
+                )
             if attempt + 1 < VERIFY_TRIES:
-                log.debug("card %d still offers its button; looking again", index + 1)
+                log.debug("the daily reward still offers its button; pressing it again")
 
         if after is None:
             return StepResult(
@@ -783,13 +707,14 @@ def claim_rewards_step(*, timeout: float | None = None) -> Step:
                 sentence=pressed,
             )
         if verdict == "same":
-            still = next((row for row in after.cards if _same_card(cards[index], row)), None)
+            still = next((row for row in after.cards if _same_card(cards[0], row)), None)
             offered = (
                 f"{still.action.width}x{still.action.height} " if still and still.action else ""
             )
+            times = "" if presses < 2 else f" {presses} times"
             return StepResult(
                 False,
-                f"clicked {where}, but that card still offers a {offered}button",
+                f"clicked {where}{times}, but the daily reward still offers a {offered}button",
             )
         if verdict == "changed":
             return StepResult(

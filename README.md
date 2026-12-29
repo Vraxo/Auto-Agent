@@ -334,12 +334,12 @@ page has *drawn*, so a row below the fold has no button in it yet, and only the 
 control the app names show up at all. So the tree is used for the one thing it is good
 at: finding a button without scrolling. When it names rows and no button, the step does
 not answer from it — the page goes back to the pixel reader, which scrolls to the list
-and looks at it, and only that answer becomes `Every reward was already claimed`. The
+and looks at it, and only that answer becomes `The daily reward was already claimed`. The
 detail gives both readers their say:
 
 ```
-4 cards on screen and none of them offered a button in the 3.0s it was watched;
-the 5 rows the page described offered none either
+4 cards on screen and the first of them offered no button in the 3.0s it was watched;
+the page described 5 rows
 ```
 
 so an answer that looks wrong says which two readers agreed on it. It also means a page
@@ -371,33 +371,32 @@ is opened first and the page follows it. `-v` logs the windows it considered.
 
 ```
 19:42:35.010 DEBUG the reward list is in view after 1 scrolls (4 cards)
-19:42:35.010 INFO  the daily reward was already claimed
-19:42:35.030 DEBUG clicked the 75x40 button on card 4 at client (66, 428)
-19:42:35.240 INFO  Claimed another reward
-19:42:35.240 DEBUG Step 6/6 claim_rewards: ok in 1.00s - clicked the 75x40 button on card 4 at client (66, 428); the card no longer offers a button
+19:42:35.030 DEBUG clicked the 75x40 button on card 1 at client (66, 128) (press 1 of 3)
+19:42:35.240 INFO  Claimed the daily reward
+19:42:35.240 DEBUG Step 6/6 claim_rewards: ok in 1.00s - clicked the 75x40 button on card 1 at client (66, 128); the card no longer offers a button
 ```
 
-The daily reward is the page's first card, so on a normal day that is the one
-pressed (`Claimed the daily reward`). When it has already been taken the step says
-so and takes the next card that still offers something — a run that stopped at
-"already done" would quit one card short of what the page clearly still has. When
-nothing is left it says `Every reward was already claimed` and touches nothing, so
-the step is safe to run twice.
-
-**That answer costs a look at the whole list.** The cards on screen offering nothing is
-not the same as nothing left: the list opens on a screenful of cards and the claimable
-one can be below them. So before saying it, the page is walked to the end of its list —
-a fraction of a notch at a time, each look aimed at half a row by measuring how far the
-list actually travelled, because how big a notch is belongs to the page and not to us —
-and the answer says where it got to, in the normal log and not only under `-v`:
+The daily reward is the page's first card, so that is the one pressed
+(`Claimed the daily reward`), and only that one. The list's other cards draw buttons
+that are not claims — *دعوت از دوستان* ("invite friends") opens a share sheet and
+leaves its button exactly where it was — so pressing "the next card that offers
+something" ends the run with a click that cannot be confirmed. Those cards are read,
+never pressed, and the answer says so:
 
 ```
-INFO 4 cards in "Baraye Azadi App", none of them offering a button; the list was read to its end after 9 scrolls
+INFO the daily reward offers no button in "Baraye Azadi App"; 4 cards on screen, 1 of them offering one, none pressed
 ```
 
-Which window it was read from is part of that line on purpose: a page that lives in a
-window of its own and a chat that happens to look tidy are answered by the same sentence
-otherwise, and there would be nothing to go on.
+That line is in the normal log and not only under `-v`, and it names the window on
+purpose: a page living in a window of its own and a chat that happens to look tidy are
+answered by the same sentence otherwise, and there would be nothing to go on.
+
+**A press is not called dead until it has been tried again.** A button drawn before its
+handler is wired, and a press landing while the list is still sliding, both look exactly
+like a click that missed. So the button is pressed up to three times, a look apart, each
+attempt aimed where the card says it is *now*; only then does the step fail, and the
+failure counts the presses (`clicked … 3 times, but the daily reward still offers a
+75x40 button`).
 
 **A page that is still loading is watched, not written off.** "The cards are there and
 none of them has a button" has two very different causes — every reward really is taken,
