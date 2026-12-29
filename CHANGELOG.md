@@ -48,6 +48,19 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Fixed
 
+* **A page that was still drawing was taken for a page with nothing left to claim.**
+  The rewards step asked once whether any card offered a button, and a web view draws
+  its cards' rows before it draws their buttons — so a live run answered
+  `Every reward was already claimed` 3.5 s in, while the page was still filling in.
+  Now a page whose cards offer nothing is *watched* instead of read once: while frames
+  keep changing it is still loading and keeps the time it needs (pixels for the
+  shapes-based reader, the cards' own rectangles for the accessibility reader), and it
+  is only believed once it has been still for three seconds — up to eight in total, or
+  as long as `--reward-timeout` allows when that is shorter. A button that appears late is pressed like any other, and
+  the detail line says how long the page was actually given (`… none of them offered a
+  button in the 5.1s it was watched`), so a wrong answer is visible without `-v`. A page
+  that shows a button on the first look is not watched at all: unchanged behaviour and
+  unchanged timing.
 * **A window that was not usable *yet* was reported as unreachable, and the run gave
   up before its first step.** `reveal_window` looked once: show, sleep 150 ms, ask
   `is_usable`. A window that has just been restored — or one the shell is still

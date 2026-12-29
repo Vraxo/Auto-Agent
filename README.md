@@ -366,6 +366,18 @@ so and takes the next card that still offers something — a run that stopped at
 nothing is left it says `Every reward was already claimed` and touches nothing, so
 the step is safe to run twice.
 
+**A page that is still loading is watched, not written off.** "The cards are there and
+none of them has a button" has two very different causes — every reward really is taken,
+or the page has drawn its rows and not yet its buttons — and a single look cannot tell
+them apart. So the step gives the page time: as long as the frames keep changing it is
+still drawing and keeps going (up to 8 s, or less if `--reward-timeout` says so), and
+it is only believed once it has been still for three seconds. A button that appears
+late is pressed exactly like one that was there all along, and a page that never offers
+anything is reported with the time it was given —
+`the page described 4 rewards and none of them offered a button in the 3.0s it was
+watched` — so an answer that looks wrong says why it was reached. Nothing changes when
+a button is on screen the first time: no waiting, no extra reads.
+
 **The page is watched, not photographed.** A decision taken from one screenshot is a
 guess about what happened between screenshots, so while the list is being hunted the
 window is grabbed on its own thread (`desktop/stream.py`), the last few seconds kept in a
