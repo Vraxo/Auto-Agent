@@ -48,6 +48,20 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Fixed
 
+* **A page with no button in its accessibility tree was called already claimed without
+  being looked at.** The tree reader answers "which row has a button?" well, and "has
+  *any* row, anywhere, got one?" not at all: it publishes the rows the page has *drawn*
+  — a row below the fold has no button in it yet — and only the kinds of control it can
+  name. A live run therefore said `Every reward was already claimed` 6.7 s in, having
+  never scrolled the page. A tree with no button is now a question, not an answer: the
+  page goes back to the pixel reader, which scrolls to the list and looks at it, and
+  *that* is where the answer comes from — the detail names both readers
+  (`… none of them offered a button in the 3.0s it was watched; the 5 rows the page
+  described offered none either`). The tree is still the fast path when it can see a
+  button: no scrolling, and the press checked against the page's own account of the row.
+  The three-second wait a described page used to get went with it — a tree with nothing
+  to press is no longer given time to change its mind, because it is not the reader that
+  decides.
 * **A frame could claim to be newer than the picture it showed.** A frame was
   timestamped when its grab *finished*, so a grab already in flight when the wheel
   turned — showing the page from before the scroll — carried a time after it, which is

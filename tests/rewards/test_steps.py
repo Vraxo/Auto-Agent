@@ -415,47 +415,48 @@ def test_a_page_that_is_still_drawing_keeps_its_time(desktop, monkeypatch) -> No
     assert result.sentence == "Claimed the daily reward"
 
 
-def test_a_described_page_that_adds_its_button_late_is_not_believed(desktop, monkeypatch) -> None:
-    """A skeleton describes rows too; the buttons arrive after them."""
+def test_a_page_that_describes_no_button_is_read_from_its_pixels(
+    desktop, monkeypatch, fake_tree
+) -> None:
+    """The reported bug: the tree names the rows, none with a button, and the run stopped.
+
+    A tree publishes the rows the page has *drawn*, so a row below the fold has no
+    button in it yet, and not every button is a control the tree can see. "No button
+    in the tree" is therefore a question, not an answer: the page is scrolled and
+    read from its pixels, which is what finds the reward here.
+    """
     state = desktop
     _settle(monkeypatch)
-    _show(monkeypatch, lambda: fake_page.loading_frame())
-    monkeypatch.setattr(reward_steps, "CLAIM_WAIT", 1.5)
-    started: dict[str, float] = {}
-
-    def described(*args, **kwargs):
-        if "at" not in started:
-            started["at"] = time.monotonic()
-        rendered = time.monotonic() - started["at"] > 0.25
-        offers = rendered and not state.clicks
-        return [tree_row(index, button=offers and index == 0) for index in range(3)]
-
-    monkeypatch.setattr(reward_steps.tree, "read_cards", described)
+    fake_tree.root = _described_page()(with_button=False)
+    _show(monkeypatch, _page_that_answers_scrolling(state, claimable=(0,)))
 
     result = run()
 
     assert result.ok, result.detail
     assert result.sentence == "Claimed the daily reward"
+    assert "the 75x40 button on card 1" in result.detail  # a pixel press, not a tree one
+    assert any(notches < 0 for notches in state.wheels)  # the page was scrolled down to
     assert len(state.clicks) == 1
 
 
-def test_a_described_page_with_nothing_to_press_is_watched_before_saying_so(
-    desktop, monkeypatch
+def test_nothing_to_claim_is_only_said_after_scrolling_the_page(
+    desktop, monkeypatch, fake_tree
 ) -> None:
+    """A tree that offers nothing cannot end the run; the page itself has to be read."""
+    state = desktop
     _settle(monkeypatch)
-    _show(monkeypatch, lambda: fake_page.loading_frame())
-    monkeypatch.setattr(
-        reward_steps.tree,
-        "read_cards",
-        lambda *args, **kwargs: [tree_row(index, button=False) for index in range(3)],
-    )
+    fake_tree.root = _described_page()(with_button=False)
+    _show(monkeypatch, lambda: fake_page.page_frame(claimable=()))
 
     result = run()
 
     assert result.ok, result.detail
     assert result.sentence == "Every reward was already claimed"
-    assert "described 3 rewards and none of them offered a button" in result.detail
+    # Both readers had their say, and both were asked before the answer was given.
     assert "watched" in result.detail
+    assert "the 3 rows the page described offered none either" in result.detail
+    assert state.wheels  # it looked, rather than deciding from the tree
+    assert state.clicks == []
 
 
 def tree_row(index: int, *, button: bool):

@@ -439,41 +439,6 @@ def _wait_for_offer(page: Context, sight: Sight, budget: float) -> Sight:
     return latest
 
 
-def _described_signature(cards: list[tree.TreeCard]) -> tuple[tuple[object, ...], ...]:
-    """What a described list looks like, so two readings can be compared."""
-    return tuple(
-        (card.name, card.top, card.bottom, card.action.width if card.action else 0)
-        for card in cards
-    )
-
-
-def _wait_for_described_offer(found: Described, budget: float) -> Described:
-    """The same patience for a page that describes itself: rows first, buttons after."""
-    cap = min(CLAIM_WAIT_CAP, max(0.0, budget))
-    overall = time.monotonic() + cap
-    quiet_until = min(overall, time.monotonic() + min(CLAIM_WAIT, cap))
-    latest = found
-    while time.monotonic() < min(overall, quiet_until):
-        if any(card.action is not None for card in latest.cards):
-            return latest
-        time.sleep(WATCH_STEP)
-        try:
-            again = tree.read_cards(found.page.hwnd)
-        except Exception as exc:
-            log.debug("could not re-read the accessibility tree: %s", exc)
-            continue
-        if not again:
-            continue
-        if _described_signature(again) != _described_signature(latest.cards):
-            quiet_until = min(overall, time.monotonic() + CLAIM_WAIT)
-            log.debug("the page is still filling in its list; giving it longer")
-        latest = Described(found.page, again)
-        if any(card.action is not None for card in again):
-            log.debug("the page described a button after waiting for it")
-            break
-    return latest
-
-
 def _same_described_row(pressed: tree.TreeCard, again: list[tree.TreeCard]) -> tree.TreeCard | None:
     """Find the pressed row in a re-read list, by the name the page gave it.
 
@@ -496,27 +461,24 @@ def _same_described_row(pressed: tree.TreeCard, again: list[tree.TreeCard]) -> t
     )
 
 
-def _claim_described(ctx: Context, found: Described) -> StepResult:
+def _claim_described(ctx: Context, found: Described) -> StepResult | None:
     """Press the first row that offers something, and check it against the page.
 
     The check is the same idea as the pixel one, with better evidence: the page
     says which row lost its button, so a reflowed list cannot be mistaken for a
     failed press, and a press that changed nothing is reported as one.
+
+    ``None`` means the page's rows offer no button — and that is a question, not an
+    answer. A tree publishes the rows the page has *drawn*, so a row below the fold
+    has no button in it yet, and not every button is a control the tree can see. The
+    caller reads the pixels instead, which means scrolling the page and looking at
+    it, and only then is "nothing left to claim" said.
     """
-    patience = get_settings().reward_timeout
-    started = time.monotonic()
-    found = _wait_for_described_offer(found, patience)
     cards = found.cards
     index = next((number for number, card in enumerate(cards) if card.action is not None), None)
     if index is None:
-        ctx.record("rewards", "none claimable")
-        watched = time.monotonic() - started
-        return StepResult(
-            True,
-            f"the page described {len(cards)} rewards and none of them offered a button "
-            f"in the {watched:.1f}s it was watched",
-            sentence="Every reward was already claimed",
-        )
+        log.debug("the page described %d rewards and none of them offered a button", len(cards))
+        return None
     action = cards[index].action
     if action is None:  # the search above only lands on a row that has one
         return StepResult(False, f"card {index + 1} stopped offering a button while being read")
@@ -608,9 +570,23 @@ def claim_rewards_step(*, timeout: float | None = None) -> Step:
         # An app that says what it holds is read, not interpreted: no scrolling, no
         # shapes, no guessing which row is the daily reward. Silence here is not a
         # failure — it only means the page has to be read from its pixels.
+        described_rows = 0
         described = _described(ctx, budget)
         if described is not None:
-            return _claim_described(ctx, described)
+            handled = _claim_described(ctx, described)
+            if handled is not None:
+                return handled
+            # The tree is a way to find a button, never a way to prove there is
+            # none: it publishes the rows the page has drawn (a row below the fold
+            # has no button in it yet) and only the kinds of control it knows. So
+            # the page is read from its pixels, which means scrolling it into view
+            # and looking at it — the whole list, not the first frame of it.
+            described_rows = len(described.cards)
+            log.debug(
+                "the page described %d rewards and none of them offered a button; "
+                "reading its pixels instead",
+                described_rows,
+            )
 
         hunt = _find_page(ctx, budget)
         page = hunt.page or ctx
@@ -629,12 +605,13 @@ def claim_rewards_step(*, timeout: float | None = None) -> Step:
         if index is None:
             ctx.record("rewards", "none claimable")
             watched = time.monotonic() - started
-            return StepResult(
-                True,
+            detail = (
                 f"{len(cards)} cards on screen and none of them offered a button "
-                f"in the {watched:.1f}s it was watched",
-                sentence="Every reward was already claimed",
+                f"in the {watched:.1f}s it was watched"
             )
+            if described_rows:
+                detail += f"; the {described_rows} rows the page described offered none either"
+            return StepResult(True, detail, sentence="Every reward was already claimed")
 
         action = cards[index].action
         if action is None:  # the search above only lands on a card that has one
