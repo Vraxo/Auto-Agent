@@ -48,6 +48,18 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Fixed
 
+* **"Nothing left to claim" was answered from the cards that happened to be on screen.**
+  The claimable card can sit below them — on the real page the daily reward is the first
+  card, and the list opens on a screenful of cards already taken. So a page that shows
+  cards and no button now has its list *read to the end* before the answer is given: a
+  fraction of a notch at a time, each look aimed at half a row by measuring how far the
+  list actually travelled (the page decides how big a notch is, so the step measures
+  rather than assumes), until a card offers a button or the page stops moving even when
+  the wheel is turned by a screenful. The detail says how far it got
+  (`… the list was read to its end after 9 scrolls`), and the same evidence is written to
+  the *normal* log together with the window it was read from — an answer like this one is
+  worth nothing without it: `4 cards in "Baraye Azadi App", none of them offering a
+  button; the list was read to its end after 9 scrolls`.
 * **A page with no button in its accessibility tree was called already claimed without
   being looked at.** The tree reader answers "which row has a button?" well, and "has
   *any* row, anywhere, got one?" not at all: it publishes the rows the page has *drawn*

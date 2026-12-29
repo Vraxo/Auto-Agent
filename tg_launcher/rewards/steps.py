@@ -14,6 +14,7 @@ leave the page alone instead of clicking into a reward somebody already took.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import time
 from dataclasses import dataclass, replace
@@ -69,6 +70,12 @@ CLAIM_WAIT = 3.0
 CLAIM_WAIT_CAP = 8.0
 #: Seconds between looks while the page is given that time.
 WATCH_STEP = 0.2
+#: The biggest wheel turn the list is walked with once it is in view. Bigger than
+#: a hunt's step on purpose: the walk reads every look, and aims each one at half
+#: a row, so it can cross a long list without a row passing between two looks.
+MAX_WALK_NOTCHES = 4.0
+#: Looks that change nothing, at the biggest step, before the list is called ended.
+BOTTOM_LOOKS = 3
 #: Seconds to let a page window that is still opening appear before giving up on it.
 PAGE_WINDOW_WAIT = 2.0
 #: Where on the page the wheel is turned, as a share of the client area: over the
@@ -205,6 +212,17 @@ def _pressed_card_after(cards: list[CardRow], pressed: CardRow, after: Sight) ->
     return "moved"
 
 
+def _window_title(hwnd: int) -> str:
+    """The window's title, for a log line; empty when it cannot be asked."""
+    try:
+        import win32gui
+
+        return str(win32gui.GetWindowText(hwnd) or "")
+    except Exception as exc:  # a title is a nicety, never a reason to fail
+        log.debug("could not read the window's title: %s", exc)
+        return ""
+
+
 def _wheel_point(sight: Sight) -> tuple[int, int]:
     """A point over the page's content, from what the frame measured."""
     return round(sight.width * WHEEL_AT[0]), round(sight.height * WHEEL_AT[1])
@@ -288,6 +306,69 @@ def _scroll_to_rewards(
             step = min(step * 2, MAX_SCROLL_NOTCHES)
             log.debug("the page did not move; turning the wheel %g notches at a time", step)
         sight = after or sight
+
+
+def _list_pitch(cards: list[CardRow]) -> int:
+    """How far apart the list's rows sit, from the rows on screen."""
+    gaps = itertools.pairwise(cards)
+    steps = [later.top - earlier.top for earlier, later in gaps if later.top > earlier.top]
+    if steps:
+        return min(steps)
+    return cards[0].bottom - cards[0].top if cards else 0
+
+
+def _read_list_to_the_end(page: Context, sight: Sight, budget: float) -> tuple[Sight, int, bool]:
+    """Walk the list to its end, looking for a card that still offers a button.
+
+    "The cards on screen offer nothing" is only an answer once there is nothing
+    below them. On a normal day the daily reward is the first card and the question
+    does not arise, but a list that opens part-way down — or a page whose first rows
+    were claimed hours ago — keeps the claimable card below the fold.
+
+    Each look is aimed at half a row: the wheel's own scale is measured from the
+    rows' travel, so a long list is crossed in a handful of looks while no row can
+    pass between two of them. Returns the last look, the scrolls it spent, and
+    whether the end of the list was reached (the page stopped moving even when the
+    wheel was turned by a screenful).
+    """
+    deadline = time.monotonic() + budget
+    scrolls = 0
+    step = SCROLL_NOTCHES
+    quiet = 0
+    current = sight
+    pitch = _list_pitch(current.cards)
+    while time.monotonic() < deadline:
+        if any(card.action is not None for card in current.cards):
+            return current, scrolls, True
+        if not current.cards:
+            return current, scrolls, False
+        point = _wheel_point(current)
+        anchor = current.cards[0]
+        scroll_at_client(page, point[0], point[1], -step)
+        scrolls += 1
+        after = _settle(page, current, since=time.monotonic())
+        if after is None or not after.cards:
+            return current, scrolls, False
+        if not moved(current.frame, after.frame):
+            # The wheel turned and the page did not: ask for more before believing
+            # that this is the end of the list.
+            quiet += 1
+            if step < MAX_WALK_NOTCHES:
+                step = min(step * 2, MAX_WALK_NOTCHES)
+            elif quiet >= BOTTOM_LOOKS:
+                log.debug("the page stopped moving: that is the end of the list")
+                return current, scrolls, True
+            continue
+        quiet = 0
+        # Aim the next look at half a row, measured from how far the list travelled:
+        # card tops repeat every pitch, so the difference taken modulo the pitch is
+        # the travel even when a card slid off the top between two looks. The
+        # wheel's scale is the page's to decide, not ours to assume.
+        shift = (anchor.top - after.cards[0].top) % pitch if pitch else 0
+        if pitch and shift > 0:
+            step = min(MAX_WALK_NOTCHES, max(SCROLL_NOTCHES, step * (pitch / 2) / shift))
+        current = after
+    return current, scrolls, False
 
 
 @dataclass(frozen=True)
@@ -566,6 +647,7 @@ def claim_rewards_step(*, timeout: float | None = None) -> Step:
     def run(ctx: Context) -> StepResult:
         settings = get_settings()
         budget = settings.reward_timeout if timeout is None else timeout
+        began = time.monotonic()
 
         # An app that says what it holds is read, not interpreted: no scrolling, no
         # shapes, no guessing which row is the daily reward. Silence here is not a
@@ -602,15 +684,47 @@ def claim_rewards_step(*, timeout: float | None = None) -> Step:
 
         cards = sight.cards
         index = next((number for number, card in enumerate(cards) if card.action is not None), None)
+        scrolls, ended = 0, False
+        if index is None and cards:
+            # Nothing on screen offers a button — which is only an answer once the
+            # list has been read to its end: the claimable card can sit below the
+            # ones on screen, and a run that never scrolled cannot say otherwise.
+            sight, scrolls, ended = _read_list_to_the_end(
+                page, sight, max(0.0, budget - (time.monotonic() - began))
+            )
+            cards = sight.cards
+            index = next(
+                (number for number, card in enumerate(cards) if card.action is not None), None
+            )
         if index is None:
             ctx.record("rewards", "none claimable")
             watched = time.monotonic() - started
+            if not cards:
+                evidence = "nothing card-shaped was on screen"
+            elif ended and scrolls:
+                evidence = f"the list was read to its end after {scrolls} scrolls"
+            elif scrolls:
+                evidence = f"the list was still going after {scrolls} scrolls"
+            else:
+                evidence = "the list was already in view"
             detail = (
                 f"{len(cards)} cards on screen and none of them offered a button "
-                f"in the {watched:.1f}s it was watched"
+                f"in the {watched:.1f}s it was watched; {evidence}"
             )
             if described_rows:
                 detail += f"; the {described_rows} rows the page described offered none either"
+            # In the normal log too: an answer this one is worth nothing without
+            # the evidence it was reached from.
+            title = _window_title(page.hwnd)
+            log.info(
+                "%d cards%s, none of them offering a button%s; %s",
+                len(cards),
+                f' in "{title}"' if title else "",
+                f" ({described_rows} rows the page described offered none either)"
+                if described_rows
+                else "",
+                evidence,
+            )
             return StepResult(True, detail, sentence="Every reward was already claimed")
 
         action = cards[index].action

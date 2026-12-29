@@ -384,6 +384,21 @@ so and takes the next card that still offers something — a run that stopped at
 nothing is left it says `Every reward was already claimed` and touches nothing, so
 the step is safe to run twice.
 
+**That answer costs a look at the whole list.** The cards on screen offering nothing is
+not the same as nothing left: the list opens on a screenful of cards and the claimable
+one can be below them. So before saying it, the page is walked to the end of its list —
+a fraction of a notch at a time, each look aimed at half a row by measuring how far the
+list actually travelled, because how big a notch is belongs to the page and not to us —
+and the answer says where it got to, in the normal log and not only under `-v`:
+
+```
+INFO 4 cards in "Baraye Azadi App", none of them offering a button; the list was read to its end after 9 scrolls
+```
+
+Which window it was read from is part of that line on purpose: a page that lives in a
+window of its own and a chat that happens to look tidy are answered by the same sentence
+otherwise, and there would be nothing to go on.
+
 **A page that is still loading is watched, not written off.** "The cards are there and
 none of them has a button" has two very different causes — every reward really is taken,
 or the page has drawn its rows and not yet its buttons — and a single look cannot tell
