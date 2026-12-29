@@ -59,6 +59,16 @@ CARD_TOLERANCE = 6
 VERIFY_DELAY = 0.6
 #: How many times a click that looks ignored is read again before it is called dead.
 VERIFY_TRIES = 3
+#: How long a page that shows cards but nothing to press gets to finish rendering
+#: before the step believes it. A web view draws its skeleton first and fills it
+#: in after, so "no button" on a fresh page means "not yet", not "already claimed".
+CLAIM_WAIT = 3.0
+#: ... and the most a page that is *still drawing* gets: quiet for ``CLAIM_WAIT``
+#: stops the watching, but a page whose frames keep changing is still loading and
+#: keeps its place until the step's own budget runs out (or this cap does).
+CLAIM_WAIT_CAP = 8.0
+#: Seconds between looks while the page is given that time.
+WATCH_STEP = 0.2
 #: Seconds to let a page window that is still opening appear before giving up on it.
 PAGE_WINDOW_WAIT = 2.0
 #: Where on the page the wheel is turned, as a share of the client area: over the
@@ -397,6 +407,73 @@ def _described(ctx: Context, timeout: float) -> Described | None:
     return None
 
 
+def _wait_for_offer(page: Context, sight: Sight, budget: float) -> Sight:
+    """Keep watching a page whose cards offer nothing, until one of them does.
+
+    The first version of this step answered "every reward was already claimed"
+    from a single look at a page that had drawn its list and not its buttons — the
+    answer came 3.5 s into a run, before the content had arrived. So a page gets
+    time to produce something to press, and the clock is the page's own: it runs
+    while the page is quiet, and is pushed back every time a frame shows it still
+    drawing. The answer is only given once the page has been still for
+    ``CLAIM_WAIT``, and the sight returned is the one that is acted on.
+    """
+    cap = min(CLAIM_WAIT_CAP, max(0.0, budget))
+    overall = time.monotonic() + cap
+    quiet_until = min(overall, time.monotonic() + min(CLAIM_WAIT, cap))
+    latest = previous = sight
+    while time.monotonic() < min(overall, quiet_until):
+        if any(card.action is not None for card in latest.cards):
+            return latest
+        time.sleep(WATCH_STEP)
+        again = _look(page)
+        if again is None or not again.cards:
+            continue
+        if moved(previous.frame, again.frame):
+            quiet_until = min(overall, time.monotonic() + CLAIM_WAIT)
+            log.debug("the page is still drawing; giving it longer")
+        previous = latest = again
+        if any(card.action is not None for card in again.cards):
+            log.debug("the page offered something after waiting for it")
+            break
+    return latest
+
+
+def _described_signature(cards: list[tree.TreeCard]) -> tuple[tuple[object, ...], ...]:
+    """What a described list looks like, so two readings can be compared."""
+    return tuple(
+        (card.name, card.top, card.bottom, card.action.width if card.action else 0)
+        for card in cards
+    )
+
+
+def _wait_for_described_offer(found: Described, budget: float) -> Described:
+    """The same patience for a page that describes itself: rows first, buttons after."""
+    cap = min(CLAIM_WAIT_CAP, max(0.0, budget))
+    overall = time.monotonic() + cap
+    quiet_until = min(overall, time.monotonic() + min(CLAIM_WAIT, cap))
+    latest = found
+    while time.monotonic() < min(overall, quiet_until):
+        if any(card.action is not None for card in latest.cards):
+            return latest
+        time.sleep(WATCH_STEP)
+        try:
+            again = tree.read_cards(found.page.hwnd)
+        except Exception as exc:
+            log.debug("could not re-read the accessibility tree: %s", exc)
+            continue
+        if not again:
+            continue
+        if _described_signature(again) != _described_signature(latest.cards):
+            quiet_until = min(overall, time.monotonic() + CLAIM_WAIT)
+            log.debug("the page is still filling in its list; giving it longer")
+        latest = Described(found.page, again)
+        if any(card.action is not None for card in again):
+            log.debug("the page described a button after waiting for it")
+            break
+    return latest
+
+
 def _same_described_row(pressed: tree.TreeCard, again: list[tree.TreeCard]) -> tree.TreeCard | None:
     """Find the pressed row in a re-read list, by the name the page gave it.
 
@@ -426,13 +503,18 @@ def _claim_described(ctx: Context, found: Described) -> StepResult:
     says which row lost its button, so a reflowed list cannot be mistaken for a
     failed press, and a press that changed nothing is reported as one.
     """
+    patience = get_settings().reward_timeout
+    started = time.monotonic()
+    found = _wait_for_described_offer(found, patience)
     cards = found.cards
     index = next((number for number, card in enumerate(cards) if card.action is not None), None)
     if index is None:
         ctx.record("rewards", "none claimable")
+        watched = time.monotonic() - started
         return StepResult(
             True,
-            f"the page described {len(cards)} rewards and none of them offers a button",
+            f"the page described {len(cards)} rewards and none of them offered a button "
+            f"in the {watched:.1f}s it was watched",
             sentence="Every reward was already claimed",
         )
     action = cards[index].action
@@ -536,13 +618,21 @@ def claim_rewards_step(*, timeout: float | None = None) -> Step:
         if sight is None:
             return StepResult(False, _unreachable(hunt, budget))
 
+        # A page that has drawn its cards but not their buttons is loading, not
+        # finished: give it the moment it needs before believing the answer.
+        started = time.monotonic()
+        if not any(card.action is not None for card in sight.cards):
+            sight = _wait_for_offer(page, sight, budget)
+
         cards = sight.cards
         index = next((number for number, card in enumerate(cards) if card.action is not None), None)
         if index is None:
             ctx.record("rewards", "none claimable")
+            watched = time.monotonic() - started
             return StepResult(
                 True,
-                f"{len(cards)} cards on screen and none of them offers a button",
+                f"{len(cards)} cards on screen and none of them offered a button "
+                f"in the {watched:.1f}s it was watched",
                 sentence="Every reward was already claimed",
             )
 

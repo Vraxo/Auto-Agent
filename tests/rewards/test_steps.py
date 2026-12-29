@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import sys
+import time
 
 import fake_page
 import fake_uiautomation
@@ -169,6 +170,10 @@ def _settle(monkeypatch) -> None:
     """Drop the waits: the fakes answer instantly, so sleeping proves nothing."""
     monkeypatch.setattr(reward_steps, "SETTLE_STEP", 0.0)
     monkeypatch.setattr(reward_steps, "VERIFY_DELAY", 0.0)
+    # The page still gets a real (if short) moment to finish rendering: that wait
+    # is the subject of its own tests.
+    monkeypatch.setattr(reward_steps, "CLAIM_WAIT", 0.2)
+    monkeypatch.setattr(reward_steps, "WATCH_STEP", 0.02)
     configure(reward_timeout=1.0)
 
 
@@ -334,6 +339,136 @@ def test_a_claim_already_taken_moves_on_to_the_next_card(desktop, monkeypatch, c
     assert "on card 4" in result.detail
     assert "the daily reward was already claimed" in caplog.text.lower()
     assert len(state.clicks) == 1
+
+
+def test_a_page_that_draws_its_buttons_late_is_not_called_already_claimed(
+    desktop, monkeypatch
+) -> None:
+    """The reported bug: the list renders before its buttons do, 3.5 s into a run.
+
+    Cards on screen and nothing to press is a page that is *loading*, so the step
+    waits for it instead of answering "every reward was already claimed".
+    """
+    state = desktop
+    _settle(monkeypatch)
+    monkeypatch.setattr(reward_steps, "CLAIM_WAIT", 1.5)
+    started: dict[str, float] = {}
+
+    def frames():
+        if "at" not in started:
+            started["at"] = time.monotonic()
+        rendered = time.monotonic() - started["at"] > 0.25
+        claimable = (0,) if rendered and not state.clicks else ()
+        return fake_page.page_frame(claimable=claimable)
+
+    _show(monkeypatch, frames)
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Claimed the daily reward"
+    assert len(state.clicks) == 1
+
+
+def test_a_page_that_never_offers_anything_is_believed_only_after_watching(
+    desktop, monkeypatch
+) -> None:
+    _settle(monkeypatch)
+    _show(monkeypatch, lambda: fake_page.page_frame(claimable=()))
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Every reward was already claimed"
+    # The answer says how long the page was given, so a false one is visible.
+    assert "watched" in result.detail
+    assert desktop.wheels  # it did look at the page, and had to reach it first
+
+
+def test_a_page_that_is_still_drawing_keeps_its_time(desktop, monkeypatch) -> None:
+    """The clock belongs to the page: while frames still change, it is still loading.
+
+    A page that only renders after a slow round trip must not be written off
+    because a fixed three seconds went by while it was busy.
+    """
+    state = desktop
+    _settle(monkeypatch)
+    monkeypatch.setattr(reward_steps, "CLAIM_WAIT", 0.15)  # a very small patience
+    monkeypatch.setattr(reward_steps, "WATCH_STEP", 0.02)
+    started: dict[str, float] = {}
+    steps = {"n": 0}
+
+    def frames():
+        if "at" not in started:
+            started["at"] = time.monotonic()
+        elapsed = time.monotonic() - started["at"]
+        if elapsed < 0.6:
+            # Still painting: each look is a little different.
+            steps["n"] += 1
+            return fake_page.page_frame(cards=4, claimable=(), width=420 + steps["n"] % 3)
+        return fake_page.page_frame(claimable=() if state.clicks else (0,))
+
+    _show(monkeypatch, frames)
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Claimed the daily reward"
+
+
+def test_a_described_page_that_adds_its_button_late_is_not_believed(desktop, monkeypatch) -> None:
+    """A skeleton describes rows too; the buttons arrive after them."""
+    state = desktop
+    _settle(monkeypatch)
+    _show(monkeypatch, lambda: fake_page.loading_frame())
+    monkeypatch.setattr(reward_steps, "CLAIM_WAIT", 1.5)
+    started: dict[str, float] = {}
+
+    def described(*args, **kwargs):
+        if "at" not in started:
+            started["at"] = time.monotonic()
+        rendered = time.monotonic() - started["at"] > 0.25
+        offers = rendered and not state.clicks
+        return [tree_row(index, button=offers and index == 0) for index in range(3)]
+
+    monkeypatch.setattr(reward_steps.tree, "read_cards", described)
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Claimed the daily reward"
+    assert len(state.clicks) == 1
+
+
+def test_a_described_page_with_nothing_to_press_is_watched_before_saying_so(
+    desktop, monkeypatch
+) -> None:
+    _settle(monkeypatch)
+    _show(monkeypatch, lambda: fake_page.loading_frame())
+    monkeypatch.setattr(
+        reward_steps.tree,
+        "read_cards",
+        lambda *args, **kwargs: [tree_row(index, button=False) for index in range(3)],
+    )
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Every reward was already claimed"
+    assert "described 3 rewards and none of them offered a button" in result.detail
+    assert "watched" in result.detail
+
+
+def tree_row(index: int, *, button: bool):
+    """One reward row as the page would describe it, in client pixels."""
+    from tg_launcher.core.detectors import RowPill
+    from tg_launcher.rewards.tree import TreeCard
+
+    top = 60 + index * 130
+    action = RowPill(cx=74, cy=top + 96, width=96, height=40, fill=1.0) if button else None
+    return TreeCard(
+        name=f"Reward {index + 1}", top=top, bottom=top + 124, left=16, right=460, action=action
+    )
 
 
 def test_a_page_with_nothing_left_to_claim_says_so(desktop, monkeypatch) -> None:
