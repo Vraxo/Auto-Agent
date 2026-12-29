@@ -48,6 +48,22 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Fixed
 
+* **A window that was not usable *yet* was reported as unreachable, and the run gave
+  up before its first step.** `reveal_window` looked once: show, sleep 150 ms, ask
+  `is_usable`. A window that has just been restored — or one the shell is still
+  composing — is visible and unusable for a moment, and the live run hit exactly that
+  (`could not reveal Telegram window (cloaked, not foreground)` at 0.3 s). The reveal
+  now retries inside a budget (1.5 s, or 0.5 s where something is waiting on it) until
+  the window is usable, and the message no longer blames the foreground check that had
+  not been attempted yet.
+* **A cloaked window says who cloaked it, and gets one second chance.** The DWM cloak
+  flags are now read as words: `cloaked by the shell: another virtual desktop, or hidden
+  by Windows` versus `cloaked by the app itself` — the first cannot be fixed from this
+  process, the second usually clears by itself. Before giving up, the run re-activates
+  the app (single-instance apps surface their window, which is what fixes the tray
+  case), waits for a window that is *usable* rather than merely present, and then
+  either carries on or fails with what to do: `switch to the desktop it is on, or
+  restore it from the tray, then run again`.
 * **The reward hunt scrolled past the page's first card, so the run claimed the
   second.** The list was approached two whole wheel notches at a time with no wait for
   the page to stop, which is enough travel to carry card 1 out of the frame and leave
