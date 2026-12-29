@@ -503,6 +503,41 @@ def test_a_dry_run_scrolls_but_never_clicks(desktop, monkeypatch) -> None:
     assert state.wheels  # it still had to look at the page to know that
 
 
+def test_a_wheel_point_that_swallows_the_wheel_is_left_behind(desktop, monkeypatch) -> None:
+    """A chart or a canvas can take the wheel for itself, and the page is still there.
+
+    The fake page only scrolls when the pointer is over its lower part, which is what
+    a donut chart drawing itself over the top of a mini app does. Staying on the first
+    point and turning the wheel harder would never reach the list.
+    """
+    state = desktop
+    _settle(monkeypatch)
+    travel = {"pixels": 0.0, "seen": 0, "spots": 0}
+
+    def look():
+        fresh = state.wheels[travel["seen"] :]
+        spots = state.wheel_spots[travel["spots"] :]
+        travel["seen"], travel["spots"] = len(state.wheels), len(state.wheel_spots)
+        # Above the 70% line the page is a chart that eats the wheel.
+        pairs = zip(fresh, spots, strict=False)  # a wheel with no spot cannot be one
+        took = [notch for notch, (_x, y) in pairs if y - ORIGIN[1] > 500 * 0.7]
+        travel["pixels"] = max(0.0, travel["pixels"] - sum(took) * PIXELS_PER_NOTCH)
+        offset = round(travel["pixels"])
+        if not offset:
+            return fake_page.loading_frame()
+        left = () if state.clicks else (0,)
+        return fake_page.page_frame(cards=4, claimable=left, offset=offset)
+
+    _show(monkeypatch, look)
+
+    result = run()
+
+    assert result.ok, result.detail
+    assert result.sentence == "Claimed the daily reward"
+    # It moved the wheel rather than insisting on the point that did nothing.
+    assert len(set(state.wheel_spots)) > 1
+
+
 def test_a_page_that_never_shows_a_list_fails_with_what_it_saw(desktop, monkeypatch) -> None:
     _settle(monkeypatch)
     _show(monkeypatch, lambda: fake_page.loading_frame())
@@ -510,7 +545,9 @@ def test_a_page_that_never_shows_a_list_fails_with_what_it_saw(desktop, monkeypa
     result = run()
 
     assert not result.ok
-    assert "never showed a list of rewards" in result.detail
+    # A page that never moves under the wheel is a different failure from a page with
+    # no cards on it, and the message says which one this was.
+    assert "would not scroll" in result.detail
     assert "scrolled" in result.detail
 
 
@@ -628,7 +665,7 @@ def test_the_page_has_to_be_readable_before_anything_is_pressed(desktop, monkeyp
     result = run()
 
     assert not result.ok
-    assert "never showed a list of rewards" in result.detail
+    assert "could not be read" in result.detail
 
 
 def test_a_light_theme_is_claimed_the_same_way(desktop, monkeypatch) -> None:
@@ -652,9 +689,9 @@ def test_the_wheel_goes_over_the_page_not_the_tab_bar(desktop, monkeypatch) -> N
 
     run()
 
-    # 420x500 page: the wheel is turned over the content, well above the bottom.
+    # 420x500 page: the wheel is turned over the content, clear of the bottom bar.
     cursor = state.moves[0]
-    assert cursor[1] - ORIGIN[1] < 500 * 0.6
+    assert cursor[1] - ORIGIN[1] < 500 * 0.85
 
 
 def test_a_frame_with_no_size_does_not_crash(desktop, monkeypatch) -> None:
@@ -664,7 +701,7 @@ def test_a_frame_with_no_size_does_not_crash(desktop, monkeypatch) -> None:
     result = run()
 
     assert not result.ok
-    assert "never showed a list of rewards" in result.detail
+    assert "could not be read" in result.detail
 
 
 def test_the_reward_bot_is_recognised_by_its_chat() -> None:

@@ -17,6 +17,11 @@ from tg_launcher.core.config import get_settings
 
 log = logging.getLogger(__name__)
 
+#: Seconds to let a cursor move land before turning the wheel. The move is a message
+#: like any other: a wheel sent in the same breath can arrive before the window under
+#: the pointer has been told about it, and a web view that is not yet hovered drops it.
+WHEEL_SETTLE = 0.03
+
 
 def coords_of(result: Any) -> tuple[float, float] | None:
     """Extract ``(x, y)`` from a detection, a tuple, or anything with ``cx/cy``."""
@@ -174,6 +179,7 @@ def scroll_at_client(ctx: Any, cx: int, cy: int, notches: float) -> None:
         time.sleep(0.05)
     sx, sy = win32gui.ClientToScreen(ctx.hwnd, (int(cx), int(cy)))
     smooth_move(sx, sy)
+    time.sleep(WHEEL_SETTLE)
     scroll(notches)
 
 

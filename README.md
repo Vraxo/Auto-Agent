@@ -355,7 +355,13 @@ but cannot cross it unseen, which is what makes "the first card I can see" the p
 first card. Whole notches, two at a time, were enough to carry the first card out of
 frame and leave the second exactly where the first had been — a frame that looks
 exactly like a list which simply starts at card two. What the frame shows is the only
-input — no page height, no pixel counts. Then it presses the first card that still
+input — no page height, no pixel counts. The wheel is turned at one point at a time,
+and a point that changes nothing is left behind for the next: a web view can take the
+wheel for itself over a chart, a donut gauge or a canvas, and then every turn at that
+point does nothing at all, which looks exactly like a page that will not scroll. The
+pointer is given a moment to land before the wheel turns, too — a wheel can otherwise
+arrive before the window under the pointer has been told about it, and a web view that
+is not yet hovered drops it. Then it presses the first card that still
 draws a button, and looks again to see whether the card stopped drawing it.
 
 **The page may live in a window of its own.** Telegram gives a bot's mini-app its own
@@ -430,8 +436,12 @@ either: a claimed card usually redraws and the cards below slide up, so a button
 sitting where the pressed one was belongs to another card. When the step can tell that
 much but cannot pin the pressed card down, it says so — `the card redrew afterwards, so
 the click could not be confirmed` — instead of calling a click that worked skipped. The step is optional, though: a page that is slow or laid out differently ends
-the run as `Skipped claim_rewards (the page never showed a list of rewards …)` rather
-than undoing a run that already opened the bot. A dry run scrolls — the rewards are
+the run as `Skipped claim_rewards (…)` rather than undoing a run that already opened
+the bot, and what follows the parenthesis says which of three problems it hit: `the
+page never showed a list of rewards` (it scrolled, and no card was ever card-shaped),
+`the page would not scroll` (the wheel changed nothing at any of the points it was
+turned at, so nothing below the fold could be looked at) or `the page could not be
+read` (the window never returned a frame at all). A dry run scrolls — the rewards are
 below the fold, so it has to — but it never clicks, and says which button it would
 have pressed.
 

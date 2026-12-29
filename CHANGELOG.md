@@ -48,6 +48,22 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Fixed
 
+* **A page that would not scroll said it had no cards.** The 12:33 run on an account
+  whose mini app opens on its dashboard ended in `skipped … the page never showed a
+  list of rewards in 2 windows (scrolled 119 times in 20s; nothing card-shaped on
+  screen)` — but nothing below the fold had ever been looked at: the wheel was turned
+  at a single point of the window, and if a web view takes the wheel for itself there
+  (a chart, a donut gauge, a canvas) every one of those 119 turns was dropped on the
+  floor. The wheel is now turned at one of four points in turn, and a point that
+  changes nothing is left behind; the pointer is also given `WHEEL_SETTLE` (30 ms) to
+  land, because a wheel sent in the same breath as the move can arrive before the
+  window under the pointer knows it is hovered. The failure now says which of the
+  three problems it hit instead of blaming the cards: `the page would not scroll (…
+  the wheel changed nothing at any of the 4 points it was turned at …)`, `the page
+  never showed a list of rewards` or `the page could not be read`. A grab that comes
+  back with no pixels counts as no look at all, so a covered or minimised window is
+  no longer read as a page without cards.
+
 * **The step pressed a card that was never a reward, and the run ended with a click it
   could not confirm.** At 11:14 a live run found no button on the daily card — it was
   already taken — so it took the next card that offered one, which on this page is
