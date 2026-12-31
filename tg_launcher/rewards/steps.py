@@ -57,14 +57,19 @@ REWIND_NOTCHES = 8
 #: How many nudges to spend finding the top before giving up on it.
 REWIND_CHUNKS = 8
 #: How the page is asked to move, in the order it is asked, as ``(channel, notches)``.
-#: First the wheel at every point, then the same wheel with a bigger step (some web
-#: views round a fraction of a notch away instead of scrolling by it), then the arrow
-#: keys (a page can take the wheel for itself — a chart, a canvas, a handler calling
-#: ``preventDefault``). A way of asking is only given up on once its whole round has
-#: changed nothing, and the hunt only gives up when the last round has.
+#: First the wheel at every point, then the arrow keys, then two of them (a page can
+#: take the wheel for itself — a chart, a canvas, a handler calling ``preventDefault`` —
+#: and still answer the keyboard, which goes to the focused document). A way of asking
+#: is only given up on once its whole round has changed nothing, and the hunt only
+#: gives up when the last round has.
+#:
+#: No rung may move the page by more than half a card, and that is why the ladder is
+#: this short: a bigger step was tried in a live run and it pressed the *second* card —
+#: a whole notch is about a card's height, so the first card left the frame between two
+#: looks and the second landed where it had been. Asking twice at a small step is slow,
+#: but it cannot lie about which card came first.
 LADDER = (
     ("wheel", SCROLL_NOTCHES),
-    ("wheel", MAX_SCROLL_NOTCHES / 2),
     ("keys", SCROLL_NOTCHES),
     ("keys", SCROLL_NOTCHES * 2),
 )
@@ -649,6 +654,33 @@ def _claim_described(ctx: Context, found: Described) -> StepResult | None:
     )
 
 
+def _keep_the_frame(page: Context, sight: Sight) -> None:
+    """Save the frame this step decided on, with what it found outlined.
+
+    Only with ``--debug``: it is the frame *before* the press, which is the one worth
+    having. A run that pressed the wrong card, or pressed nothing, leaves behind the
+    picture the decision was made from instead of a description of it.
+    """
+    if not get_settings().debug:
+        return
+    from tg_launcher.desktop.debug import save_image
+
+    pills = []
+    for card in sight.cards:
+        action = card.action
+        if action is None:
+            continue
+        left = action.cx - action.width // 2
+        top = action.cy - action.height // 2
+        pills.append((left, top, left + action.width, top + action.height))
+    save_image(
+        sight.frame,
+        "claim_rewards",
+        [(max(0, card.top), min(sight.height - 1, card.bottom)) for card in sight.cards],
+        pills,
+    )
+
+
 def _unreachable(hunt: Hunt, timeout: float) -> str:
     waited = f"scrolled {hunt.scrolls} times in {timeout:g}s"
     where = f" in {hunt.windows} windows" if hunt.windows > 1 else ""
@@ -720,6 +752,7 @@ def claim_rewards_step(*, timeout: float | None = None) -> Step:
             sight = _wait_for_offer(page, sight, budget)
 
         cards = sight.cards
+        _keep_the_frame(page, sight)
         offering = [number for number, card in enumerate(cards) if card.action is not None]
         if 0 not in offering:
             # Only the daily reward is pressed. The page's other cards draw buttons
@@ -755,7 +788,7 @@ def claim_rewards_step(*, timeout: float | None = None) -> Step:
         if action is None:  # the search above only lands on a card that has one
             return StepResult(False, "the daily reward stopped offering its button while read")
         where = (
-            f"the {action.width}x{action.height} button on card 1 "
+            f"the {action.width}x{action.height} button on card 1 of {len(cards)} "
             f"at client ({action.cx}, {action.cy})"
         )
         if ctx.dry_run:
@@ -792,8 +825,8 @@ def claim_rewards_step(*, timeout: float | None = None) -> Step:
             if row is not None and row.action is not None:
                 action = row.action
                 where = (
-                    f"the {action.width}x{action.height} button on card 1 "
-                    f"at client ({action.cx}, {action.cy})"
+                    f"the {action.width}x{action.height} button on card 1 of "
+                    f"{len(cards)} at client ({action.cx}, {action.cy})"
                 )
             if attempt + 1 < VERIFY_TRIES:
                 log.debug("the daily reward still offers its button; pressing it again")

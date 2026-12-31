@@ -10,7 +10,9 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from tg_launcher.core.config import get_settings
 from tg_launcher.core.geometry import Rect
@@ -58,7 +60,62 @@ def save_frame(ctx, tag: str, rect: Rect | None = None) -> Path | None:
         return None
 
 
+def save_image(
+    frame: Any,
+    tag: str,
+    bands: Sequence[tuple[int, int]] = (),
+    pills: Sequence[tuple[int, int, int, int]] = (),
+) -> Path | None:
+    """Save a frame a step has already decided on, with what it found outlined.
+
+    ``bands`` are card bands as ``(cy, top, bottom)``... they are drawn across the
+    frame's width in red; ``pills`` are the buttons it found, in green. This is the
+    difference between "the step pressed the second card" and "here is the frame the
+    step read, outline and all". Never raises: diagnostics must not break a run.
+    """
+    try:
+        from PIL import Image, ImageDraw
+
+        image = Image.fromarray(frame)
+        draw = ImageDraw.Draw(image)
+        for top, bottom in bands:
+            draw.rectangle((0, top, image.width - 1, bottom), outline=(255, 0, 0), width=2)
+        for left, top, right, bottom in pills:
+            draw.rectangle((left, top, right, bottom), outline=(0, 255, 0), width=2)
+        path = debug_dir() / f"{time.strftime('%Y%m%d-%H%M%S')}_{_safe(tag)}.png"
+        image.save(path)
+        log.info("saved debug frame: %s", path)
+        return path
+    except Exception as exc:  # pragma: no cover - diagnostics only
+        log.warning("could not save debug frame for %s: %s", tag, exc)
+        return None
+
+
 def save_region(ctx, tag: str, rect: Rect | None) -> Path | None:
+    """Save just ``rect`` of the current frame (e.g. the ROI a detector saw)."""
+    if rect is None:
+        return None
+    frame = grab_client_rgb(ctx.hwnd)
+    if frame is None:
+        return None
+
+    height, width = frame.shape[:2]
+    left, top = max(0, rect[0]), max(0, rect[1])
+    right, bottom = min(width, rect[2]), min(height, rect[3])
+    if right <= left or bottom <= top:
+        return None
+
+    try:
+        from PIL import Image
+
+        path = debug_dir() / f"{time.strftime('%Y%m%d-%H%M%S')}_{_safe(tag)}_roi.png"
+        Image.fromarray(frame[top:bottom, left:right]).save(path)
+        log.info("saved debug ROI: %s", path)
+        return path
+    except Exception as exc:  # pragma: no cover - diagnostics only
+        log.warning("could not save debug ROI for %s: %s", tag, exc)
+        return None
+
     """Save just ``rect`` of the current frame (e.g. the ROI a detector saw)."""
     if rect is None:
         return None

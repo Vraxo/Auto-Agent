@@ -48,6 +48,24 @@ follows [Keep a Changelog](https://keepachangelog.com/), and the project aims at
 
 ### Fixed
 
+* **A bigger wheel step pressed the second card.** The latest live run scrolled the page
+  — and then clicked the second reward, not the daily one. The ladder of ways to move
+  the page had grown a rung that turned the wheel a whole notch, which is about a card's
+  height, so the first card could leave the frame between two looks and the second card
+  land exactly where it had been: the frame then reads as a list whose first card simply
+  is the second one, and the step presses it. That rung is gone; no step may move the
+  page by more than half a card (a quarter notch, one arrow, two arrows), and a page
+  that needs more — one that rounds a fraction of a notch away — is scrolled with the
+  keyboard instead, which is both a smaller step and one a page cannot take away. The
+  press also says how many cards the model saw (`the 75x40 button on card 1 of 4`), so
+  "it pressed the second one" can be told from "it only found one card" in the log
+  alone.
+* **`--debug` keeps the frame the step decided on.** `desktop.debug.save_image` writes
+  the frame a step acted on with what it found outlined — card bands in red, buttons in
+  green — and the rewards step calls it right before it presses. A run that pressed the
+  wrong card, or pressed nothing, then leaves the picture behind instead of a
+  description of it.
+
 * **A page that would not scroll said it had no cards.** The 12:33 run on an account
   whose mini app opens on its dashboard ended in `skipped … the page never showed a
   list of rewards in 2 windows (scrolled 119 times in 20s; nothing card-shaped on
